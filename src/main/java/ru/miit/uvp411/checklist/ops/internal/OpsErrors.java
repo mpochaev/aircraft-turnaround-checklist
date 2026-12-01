@@ -14,8 +14,10 @@ public final class OpsErrors {
     public static final String TURNAROUND_NOT_IN_SERVICE = "TURNAROUND_NOT_IN_SERVICE";
     public static final String MANDATORY_NOT_DONE = "MANDATORY_NOT_DONE";
     public static final String PREDECESSORS_NOT_DONE = "PREDECESSORS_NOT_DONE";
+    /** Пустой комментарий при сообщении о проблеме, её решении или исправлении отметки. */
     public static final String COMMENT_REQUIRED = "COMMENT_REQUIRED";
     public static final String DELAY_CODE_REQUIRED = "DELAY_CODE_REQUIRED";
+    /** Попытка отметить обязательную операцию как «Не требуется». */
     public static final String MANDATORY_OPERATION = "MANDATORY_OPERATION";
 
     private OpsErrors() {

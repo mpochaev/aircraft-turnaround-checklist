@@ -3,7 +3,7 @@ package ru.miit.uvp411.checklist.ops.internal;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** Снимок операции, оборота и всех непосредственных предшественников для обработчика. */
+/** Снимок операции и оборота. Для старта и исправления также содержит непосредственных предшественников. */
 public record OperationContext(Operation operation, Turnaround turnaround, List<Predecessor> predecessors) {
 
     public OperationContext {

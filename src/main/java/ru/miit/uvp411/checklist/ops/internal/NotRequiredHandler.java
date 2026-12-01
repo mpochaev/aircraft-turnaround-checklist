@@ -28,7 +28,10 @@ class NotRequiredHandler implements OperationActionHandler {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, OpsErrors.MANDATORY_OPERATION,
                     "Обязательную операцию нельзя пропустить");
         }
-        String comment = request.requireComment();
+        String comment = request.comment();
+        if (comment == null || comment.isBlank()) {
+            comment = operation.comment();
+        }
         queries.updateStatusAndComment(operation.id(), "not_required", comment);
         audit.operationStatusWithComment("op_not_required", context, "not_required", comment);
     }
