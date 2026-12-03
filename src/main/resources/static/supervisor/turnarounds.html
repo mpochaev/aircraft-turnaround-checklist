@@ -280,6 +280,93 @@
         });
     }
 
+    async function loadTechnicians() {
+        if (!techniciansPromise) {
+            techniciansPromise = api.get('/users', { role: 'technician', isActive: true, size: 100 })
+                .then((data) => data.items || data)
+                .catch((error) => {
+                    techniciansPromise = null;
+                    throw error;
+                });
+        }
+        return techniciansPromise;
+    }
+
+    async function loadDelayCodes() {
+        if (!delayCodesPromise) {
+            delayCodesPromise = api.get('/ref/delay-codes', { isActive: 'true', size: 100 })
+                .then((data) => data.items || [])
+                .catch((error) => {
+                    delayCodesPromise = null;
+                    throw error;
+                });
+        }
+        return delayCodesPromise;
+    }
+
+    async function openOperation(turnaround, operationId) {
+        const operation = turnaround.operations.find((item) => String(item.id) === operationId);
+        if (!operation) {
+            return;
+        }
+        try {
+            const delayCodes = operation.allowedActions?.includes('delay_code') ? await loadDelayCodes() : [];
+            const choice = await operationDialog(operation, turnaround, delayCodes);
+            if (!choice) {
+                return;
+            }
+            if (choice.action === 'delay_code') {
+                await api.patch(`/operations/${operation.id}`, { delayCodeId: choice.delayCodeId });
+            } else {
+                const result = await runOperationAction({
+                    operationId: operation.id,
+                    action: choice.action,
+                    operation,
+                    confirmText: operation.name,
+                    delayCodes,
+                    errorContainer: null,
+                });
+                if (!result) {
+                    return;
+                }
+            }
+            await load(false);
+        } catch (error) {
+            showError(page, error);
+        }
+    }
+
+    async function handleTurnaroundAction(button) {
+        const turnaroundId = Number(button.dataset.turnaroundId);
+        button.disabled = true;
+        try {
+            if (button.hasAttribute('data-change-technician')) {
+                const row = state.items.find((item) => item.id === turnaroundId);
+                const technicians = await loadTechnicians();
+                const technicianId = await technicianDialog(technicians, row?.technician?.id);
+                if (technicianId === null) {
+                    return;
+                }
+                await api.patch(`/turnarounds/${turnaroundId}`, { technicianId });
+            } else {
+                const result = await runTurnaroundAction({
+                    turnaroundId,
+                    action: button.dataset.action,
+                    confirmText: state.items.find((item) => item.id === turnaroundId)?.aircraft?.tailNumber || '',
+                    errorContainer: null,
+                });
+                if (!result) {
+                    return;
+                }
+            }
+            await load(false);
+        } catch (error) {
+            showError(page, error);
+        } finally {
+            button.disabled = false;
+        }
+    }
+
     async function load(background = false) {
         const requestId = ++state.requestId;
         const params = {
@@ -292,93 +379,6 @@
             const data = await api.get('/turnarounds', params, { background });
             if (requestId !== state.requestId) {
                 return;
-            }
-
-            async function loadTechnicians() {
-                if (!techniciansPromise) {
-                    techniciansPromise = api.get('/users', { role: 'technician', isActive: true, size: 100 })
-                        .then((data) => data.items || data)
-                        .catch((error) => {
-                            techniciansPromise = null;
-                            throw error;
-                        });
-                }
-                return techniciansPromise;
-            }
-
-            async function loadDelayCodes() {
-                if (!delayCodesPromise) {
-                    delayCodesPromise = api.get('/ref/delay-codes', { isActive: 'true', size: 100 })
-                        .then((data) => data.items || [])
-                        .catch((error) => {
-                            delayCodesPromise = null;
-                            throw error;
-                        });
-                }
-                return delayCodesPromise;
-            }
-
-            async function openOperation(turnaround, operationId) {
-                const operation = turnaround.operations.find((item) => String(item.id) === operationId);
-                if (!operation) {
-                    return;
-                }
-                try {
-                    const delayCodes = operation.allowedActions?.includes('delay_code') ? await loadDelayCodes() : [];
-                    const choice = await operationDialog(operation, turnaround, delayCodes);
-                    if (!choice) {
-                        return;
-                    }
-                    if (choice.action === 'delay_code') {
-                        await api.patch(`/operations/${operation.id}`, { delayCodeId: choice.delayCodeId });
-                    } else {
-                        const result = await runOperationAction({
-                            operationId: operation.id,
-                            action: choice.action,
-                            operation,
-                            confirmText: operation.name,
-                            delayCodes,
-                            errorContainer: null,
-                        });
-                        if (!result) {
-                            return;
-                        }
-                    }
-                    await load(false);
-                } catch (error) {
-                    showError(page, error);
-                }
-            }
-
-            async function handleTurnaroundAction(button) {
-                const turnaroundId = Number(button.dataset.turnaroundId);
-                button.disabled = true;
-                try {
-                    if (button.hasAttribute('data-change-technician')) {
-                        const row = state.items.find((item) => item.id === turnaroundId);
-                        const technicians = await loadTechnicians();
-                        const technicianId = await technicianDialog(technicians, row?.technician?.id);
-                        if (technicianId === null) {
-                            return;
-                        }
-                        await api.patch(`/turnarounds/${turnaroundId}`, { technicianId });
-                    } else {
-                        const result = await runTurnaroundAction({
-                            turnaroundId,
-                            action: button.dataset.action,
-                            confirmText: state.items.find((item) => item.id === turnaroundId)?.aircraft?.tailNumber || '',
-                            errorContainer: null,
-                        });
-                        if (!result) {
-                            return;
-                        }
-                    }
-                    await load(false);
-                } catch (error) {
-                    showError(page, error);
-                } finally {
-                    button.disabled = false;
-                }
             }
             const lastPage = Math.max(1, Math.ceil(Number(data.total || 0) / PAGE_SIZE));
             if (state.page > lastPage) {

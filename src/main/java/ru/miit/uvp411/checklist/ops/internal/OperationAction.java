@@ -8,7 +8,7 @@ public enum OperationAction {
     FINISH("finish", "operations.execute"),
     PROBLEM("problem", "operations.execute"),
     RESOLVE("resolve", "operations.manage"),
-    NOT_REQUIRED("not_required", "operations.manage"),
+    NOT_REQUIRED("not_required", "operations.execute"),
     REVERT("revert", "operations.manage"),
     DELAY_CODE("delay_code", "operations.manage");
 

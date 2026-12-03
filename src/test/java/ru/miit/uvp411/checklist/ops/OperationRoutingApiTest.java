@@ -172,23 +172,23 @@ class OperationRoutingApiTest extends IntegrationTest {
     }
 
     @Test
-    void supervisorCanSkipOptionalOperationAndUnblockItsSuccessor() throws Exception {
+    void assignedTechnicianCanSkipOptionalOperationWithoutCommentAndUnblockItsSuccessor() throws Exception {
         Fixture fixture = operation("in_service", "not_started");
         LocalDateTime now = LocalDateTime.now().withNano(0);
         long optional = data.operation(fixture.turnaround(), "DEICE", "not_started", now, now.plusMinutes(10), null, null);
 
         jdbc.sql("insert into ops.exec_dependency (exec_id, prev_exec_id) values (:id, :prev)")
                 .param("id", fixture.operation()).param("prev", optional).update();
-        mvc.perform(technicianPatch(optional, "{\"status\":\"not_required\",\"comment\":\"Летние условия\"}"))
+        mvc.perform(patch("/api/v1/operations/{id}", optional)
+                                .header("X-Dev-User", "tech12").header("X-Dev-Roles", "technician")
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"not_required\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(patch("/api/v1/operations/{id}", fixture.operation()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"not_required\"}"))
+        mvc.perform(technicianPatch(fixture.operation(), "{\"status\":\"not_required\"}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.error.code", is("MANDATORY_OPERATION")));
         assertUnchanged(fixture);
         assertThat(logCount(optional)).isZero();
 
-        mvc.perform(patch("/api/v1/operations/{id}", optional).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"not_required\"}"))
+        mvc.perform(technicianPatch(optional, "{\"status\":\"not_required\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.operation.status", is("not_required")))
                 .andExpect(jsonPath("$.operation.comment").isEmpty());
         assertThat(logActions(optional)).containsExactly("op_not_required");

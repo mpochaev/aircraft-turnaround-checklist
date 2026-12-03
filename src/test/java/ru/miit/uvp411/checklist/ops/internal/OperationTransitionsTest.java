@@ -45,6 +45,8 @@ class OperationTransitionsTest {
     @Test
     void checklistOffersOnlyActionsMatchingAssignmentStateAndRegisteredHandlers() {
         assertThat(actions("not_started", true, false, "in_service", "tech07", TECHNICIAN, ALL)).containsExactly("start");
+        assertThat(actions("not_started", false, false, "in_service", "tech07", TECHNICIAN, ALL))
+                .containsExactly("start", "not_required");
         assertThat(actions("not_started", true, true, "in_service", "tech07", TECHNICIAN, ALL)).isEmpty();
         assertThat(actions("not_started", true, false, "planned", "tech07", TECHNICIAN, ALL)).isEmpty();
         assertThat(actions("not_started", true, false, "in_service", "tech12", TECHNICIAN, ALL)).isEmpty();
@@ -53,7 +55,7 @@ class OperationTransitionsTest {
         assertThat(actions("in_progress", true, false, "in_service", "tech07", TECHNICIAN, Set.of(OperationAction.START)))
                 .isEmpty();
         assertThat(actions("not_started", false, false, "in_service", "tech07", SUPERVISOR, ALL))
-                .containsExactly("not_required", "delay_code");
+                .containsExactly("delay_code");
         assertThat(actions("not_started", true, false, "in_service", "tech07", SUPERVISOR, ALL))
                 .containsExactly("delay_code");
         assertThat(actions("problem", true, false, "in_service", "tech07", SUPERVISOR, ALL))

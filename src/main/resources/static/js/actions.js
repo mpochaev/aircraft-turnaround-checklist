@@ -249,7 +249,7 @@ export function delayCodeDialog({
     });
 }
 
-export function renderActionButtons(actions, { primary = null, className = 'btn', attrs = '' } = {}) {
+export function renderActionButtons(actions, { primary = null, className = 'btn', attrs = '', disabled = false } = {}) {
     return (actions || [])
         .map((code) => {
             const meta = OPERATION_ACTIONS[code] || TURNAROUND_ACTIONS[code];
@@ -257,7 +257,8 @@ export function renderActionButtons(actions, { primary = null, className = 'btn'
                 return '';
             }
             const cls = code === primary ? `${className} btn-primary` : className;
-            return `<button type="button" class="${cls}" data-action="${escapeHtml(code)}" ${attrs}>${escapeHtml(meta.label)}</button>`;
+            return `<button type="button" class="${cls}" data-action="${escapeHtml(code)}" ${attrs}
+                ${disabled ? 'disabled' : ''}>${escapeHtml(meta.label)}</button>`;
         })
         .filter(Boolean)
         .join('');
