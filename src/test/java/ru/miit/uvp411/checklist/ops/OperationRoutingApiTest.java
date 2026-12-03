@@ -172,23 +172,21 @@ class OperationRoutingApiTest extends IntegrationTest {
     }
 
     @Test
-    void assignedTechnicianCanSkipOptionalOperationWithoutCommentAndUnblockItsSuccessor() throws Exception {
+    void supervisorSkipsOptionalOperationWithoutCommentAndUnblocksItsSuccessor() throws Exception {
         Fixture fixture = operation("in_service", "not_started");
         LocalDateTime now = LocalDateTime.now().withNano(0);
         long optional = data.operation(fixture.turnaround(), "DEICE", "not_started", now, now.plusMinutes(10), null, null);
 
         jdbc.sql("insert into ops.exec_dependency (exec_id, prev_exec_id) values (:id, :prev)")
                 .param("id", fixture.operation()).param("prev", optional).update();
-        mvc.perform(patch("/api/v1/operations/{id}", optional)
-                                .header("X-Dev-User", "tech12").header("X-Dev-Roles", "technician")
-                                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"not_required\"}"))
+        mvc.perform(technicianPatch(optional, "{\"status\":\"not_required\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(technicianPatch(fixture.operation(), "{\"status\":\"not_required\"}"))
+        mvc.perform(supervisorPatch(fixture.operation(), "{\"status\":\"not_required\"}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.error.code", is("MANDATORY_OPERATION")));
         assertUnchanged(fixture);
         assertThat(logCount(optional)).isZero();
 
-        mvc.perform(technicianPatch(optional, "{\"status\":\"not_required\"}"))
+        mvc.perform(supervisorPatch(optional, "{\"status\":\"not_required\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.operation.status", is("not_required")))
                 .andExpect(jsonPath("$.operation.comment").isEmpty());
         assertThat(logActions(optional)).containsExactly("op_not_required");
@@ -229,7 +227,7 @@ class OperationRoutingApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.turnaround.status", is("in_service")));
         assertThat(logActions(fixture.operation())).containsExactly("op_finish");
         assertThat(turnaroundLogActions(fixture.turnaround())).isEmpty();
-        mvc.perform(technicianTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
+        mvc.perform(supervisorTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("ready")));
         assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
     }
@@ -252,13 +250,13 @@ class OperationRoutingApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.turnaround.status", is("in_service")))
                 .andExpect(jsonPath("$.turnaround.progress.done", is(2)))
                 .andExpect(jsonPath("$.turnaround.progress.total", is(2)));
-        mvc.perform(technicianTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
+        mvc.perform(supervisorTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("ready")));
         assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
     }
 
     @Test
-    void concurrentFinishesLeaveReadinessForAssignedTechnicianToConfirm() throws Exception {
+    void concurrentFinishesLeaveReadinessForSupervisorToConfirm() throws Exception {
         Fixture fixture = operation("in_service", "in_progress");
         LocalDateTime now = LocalDateTime.now().withNano(0);
         long secondOperation = data.operation(fixture.turnaround(), "CLEAN", "in_progress",
@@ -277,7 +275,7 @@ class OperationRoutingApiTest extends IntegrationTest {
         mvc.perform(get("/api/v1/turnarounds/{id}", fixture.turnaround()))
                 .andExpect(jsonPath("$.status", is("in_service")))
                 .andExpect(jsonPath("$.mandatoryDone", is(2)));
-        mvc.perform(technicianTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
+        mvc.perform(supervisorTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("ready")));
         assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
     }
@@ -374,7 +372,9 @@ class OperationRoutingApiTest extends IntegrationTest {
         Fixture fixture = operation(turnaroundStatus, "in_progress");
         int codeId = jdbc.sql("select id from ref.delay_code where code = '36'").query(Integer.class).single();
         String body = "{\"delayCodeId\":" + codeId + "}";
-        mvc.perform(technicianPatch(fixture.operation(), body))
+        mvc.perform(patch("/api/v1/operations/{id}", fixture.operation())
+                        .header("X-Dev-User", "tech12").header("X-Dev-Roles", "technician")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
         mvc.perform(patch("/api/v1/operations/{id}", fixture.operation()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"delayCodeId\":2147483647}"))
@@ -566,9 +566,9 @@ class OperationRoutingApiTest extends IntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
-    private static MockHttpServletRequestBuilder technicianTurnaroundPatch(long id, String body) {
+    private static MockHttpServletRequestBuilder supervisorTurnaroundPatch(long id, String body) {
         return patch("/api/v1/turnarounds/{id}", id)
-                .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
+                .header("X-Dev-User", "sup01").header("X-Dev-Roles", "supervisor")
                 .contentType(MediaType.APPLICATION_JSON).content(body);
     }
 

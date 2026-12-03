@@ -58,10 +58,11 @@ class OperationServiceTest {
     }
 
     @Test
-    void standaloneDelayCodeRequiresManagementPermission() {
+    void standaloneDelayCodeIsForAssignedTechnicianOrSupervisor() {
         OperationAction action = OperationTransitions.resolve("done", new OperationRequest(null, null, 1));
 
-        assertThat(action.permitted(new CurrentUser("tech07", Set.of(), Set.of("operations.execute")), "tech07")).isFalse();
+        // ФТ-35: код выбирает техник при завершении или супервайзер позже
+        assertThat(action.permitted(new CurrentUser("tech07", Set.of(), Set.of("operations.execute")), "tech07")).isTrue();
         assertThat(action.permitted(new CurrentUser("tech12", Set.of(), Set.of("operations.execute")), "tech07")).isFalse();
         assertThat(action.permitted(new CurrentUser("sup01", Set.of(), Set.of("operations.manage")), "tech07")).isTrue();
     }

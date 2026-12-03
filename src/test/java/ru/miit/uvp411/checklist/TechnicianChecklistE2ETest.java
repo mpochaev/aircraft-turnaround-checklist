@@ -116,12 +116,6 @@ class TechnicianChecklistE2ETest {
                 assertThat(stairs.locator("button[data-action='start']").isDisabled()).isFalse();
                 stairs.locator("button[data-action='start']").click();
                 confirmDialog(technicianPage, "Начать");
-                Locator deice = technicianPage.locator("tr[data-op-id='" + deiceId + "']");
-                deice.locator("button[data-action='not_required']").click();
-                confirmDialog(technicianPage, "Подтвердить");
-                technicianPage.waitForFunction("() => document.querySelector(\"tr[data-op-id='" + deiceId
-                        + "'] .cl-status\")?.textContent.trim() === 'Не требуется'");
-                assertThat(deice.locator(".cl-status").innerText()).isEqualTo("Не требуется");
                 assertThat((Boolean) technicianPage.evaluate(
                         "id => window.unchangedChecklistRow === document.querySelector(\"tr[data-op-id='\" + id + \"']\")",
                         unloadIdValue)).isTrue();
@@ -142,6 +136,18 @@ class TechnicianChecklistE2ETest {
                 supervisorPage.waitForFunction("() => document.querySelector(\"td[data-operation-id='" + stairsId
                         + "']\")?.getAttribute('data-tip').includes('Проблема')");
                 assertThat(supervisorStairs.getAttribute("data-tip")).contains("Проблема");
+                // ФТ-34: «Не требуется» отмечает супервайзер в окне ячейки
+                supervisorPage.locator("td[data-operation-id='" + deiceId + "']").click();
+                Locator notRequired = supervisorPage.locator("dialog button[data-action='not_required']");
+                notRequired.waitFor();
+                notRequired.click();
+                confirmDialog(supervisorPage, "Подтвердить");
+                Locator deice = technicianPage.locator("tr[data-op-id='" + deiceId + "']");
+                technicianPage.waitForFunction("() => document.querySelector(\"tr[data-op-id='" + deiceId
+                        + "'] .cl-status\")?.textContent.trim() === 'Не требуется'",
+                        null, new Page.WaitForFunctionOptions().setTimeout(20_000));
+                assertThat(deice.locator(".cl-status").innerText()).isEqualTo("Не требуется");
+
                 supervisorStairs.click();
                 Locator operationDialog = supervisorPage.locator("dialog").last();
                 operationDialog.waitFor();
@@ -169,14 +175,17 @@ class TechnicianChecklistE2ETest {
                 }
                 stairs.getByText("Выполнена").waitFor();
                 assertThat(stairs.locator(".cl-status").innerText()).isEqualTo("Выполнена");
-                technicianPage.waitForFunction("() => !document.querySelector('#ready').disabled");
-                clickAndConfirm(technicianPage.locator("#ready"), technicianPage, "Подтвердить");
+                // ФТ-38: готовность подтверждает супервайзер
+                supervisorPage.locator("select[name='status']").selectOption("in_service");
+                Locator ready = turnaround.locator("button[data-action='ready']:not([disabled])");
+                ready.waitFor(new Locator.WaitForOptions().setTimeout(20_000));
+                ready.click();
+                confirmDialog(supervisorPage, "Подтвердить");
 
-                supervisorPage.locator("select[name='status']").selectOption("ready");
-                Locator offBlock = turnaround.locator("button[data-action='off_block']");
-                offBlock.waitFor();
-                offBlock.click();
-                confirmDialog(supervisorPage, "Отправление ВС");
+                // ФТ-39: отправление отмечает техник
+                technicianPage.waitForFunction("() => !document.querySelector('#offBlock').disabled",
+                        null, new Page.WaitForFunctionOptions().setTimeout(20_000));
+                clickAndConfirm(technicianPage.locator("#offBlock"), technicianPage, "Отправление ВС");
                 supervisorPage.locator("select[name='status']").selectOption("closed");
                 turnaround.getByText("Закрыт").waitFor();
             } finally {

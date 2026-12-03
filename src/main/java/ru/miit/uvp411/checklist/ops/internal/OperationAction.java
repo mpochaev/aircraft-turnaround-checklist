@@ -8,7 +8,7 @@ public enum OperationAction {
     FINISH("finish", "operations.execute"),
     PROBLEM("problem", "operations.execute"),
     RESOLVE("resolve", "operations.manage"),
-    NOT_REQUIRED("not_required", "operations.execute"),
+    NOT_REQUIRED("not_required", "operations.manage"),
     REVERT("revert", "operations.manage"),
     DELAY_CODE("delay_code", "operations.manage");
 
@@ -24,7 +24,15 @@ public enum OperationAction {
         return code;
     }
 
+    /**
+     * operations.execute даёт право только на операции своего оборота.
+     * Код задержки выбирает техник при завершении или супервайзер позже (ФТ-35).
+     */
     public boolean permitted(CurrentUser user, String technicianLogin) {
-        return user.can(permission) && (!permission.equals("operations.execute") || user.login().equals(technicianLogin));
+        boolean ownExecute = user.can("operations.execute") && user.login().equals(technicianLogin);
+        if (this == DELAY_CODE) {
+            return user.can("operations.manage") || ownExecute;
+        }
+        return permission.equals("operations.execute") ? ownExecute : user.can(permission);
     }
 }

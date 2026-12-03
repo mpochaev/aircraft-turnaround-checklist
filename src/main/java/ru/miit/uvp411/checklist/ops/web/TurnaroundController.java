@@ -130,10 +130,10 @@ class TurnaroundController {
     @PatchMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('turnarounds.manage', 'turnarounds.service')")
     @Operation(summary = "Изменить состояние или техника оборота", description = """
-            Поддерживает постановку ВС (in_service) назначенным техником, подтверждение готовности (ready)
-            назначенным техником только после выполнения всех обязательных операций и при отсутствии проблем,
-            отправление после подтверждения готовности (closed) супервайзером, отмену запланированного оборота
-            с причиной и замену техника. Разрешённые действия возвращаются в allowedActions.
+            Постановка ВС (in_service) и отправление (closed) отмечает назначенный техник, право turnarounds.service.
+            Готовность (ready) подтверждает супервайзер, право turnarounds.manage, только когда выполнены все
+            обязательные операции, иначе 409 MANDATORY_NOT_DONE. Супервайзер также отменяет запланированный оборот
+            с причиной и заменяет техника. Доступные пользователю переходы возвращаются в allowedActions.
             """)
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
             mediaType = "application/json", schema = @Schema(implementation = TurnaroundPatchRequest.class),
@@ -147,7 +147,7 @@ class TurnaroundController {
     @ApiResponse(responseCode = "200", description = "Оборот после изменения")
     @ApiResponse(responseCode = "403", description = "Недостаточно прав",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
-    @ApiResponse(responseCode = "409", description = "Недопустимый переход, обязательные операции не выполнены (MANDATORY_NOT_DONE) или остались проблемы (OPEN_PROBLEMS)",
+    @ApiResponse(responseCode = "409", description = "Недопустимый переход или обязательные операции не выполнены (MANDATORY_NOT_DONE)",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @ApiResponse(responseCode = "422", description = "Некорректные поля или причина отмены",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
@@ -211,12 +211,6 @@ class TurnaroundController {
             });
             return operationService.withAllowedActions(fields, status, technicianLogin, user);
         }).toList());
-        int done = 0;
-        int total = -1;   // нет данных о прогрессе: готовность не предлагаем
-        if (row.get("progress") instanceof Map<?, ?> progress) {
-            done = number(progress.get("done"));
-            total = number(progress.get("total"));
-        }
         row.put("allowedActions", turnaroundAllowedActions(row, user));
         row.remove("technicianLogin");
         return row;

@@ -97,7 +97,7 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
     }
 
     @Test
-    void assignedTechnicianConfirmsReadinessAndSupervisorCanThenSendAircraft() throws Exception {
+    void supervisorConfirmsReadinessAndAssignedTechnicianSendsAircraft() throws Exception {
         LocalDateTime sta = LocalDate.now().atTime(9, 0);
         LocalDateTime onBlock = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
         long turnaroundId = data.turnaround("RA-73725", "in_service", sta, sta.plusHours(2), onBlock, null, null);
@@ -105,48 +105,55 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
                 sta.plusMinutes(5), sta.plusMinutes(15), sta.plusMinutes(15), null);
         String standCode = assignNumericStand(turnaroundId);
 
+        // сценарий 36: супервайзеру доступна «Подтвердить готовность», технику нет
         mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowedActions.length()", is(0)));
-
+                .andExpect(jsonPath("$.allowedActions[0]", is("ready")));
         mvc.perform(get("/api/v1/turnarounds")
                         .param("date", LocalDate.now().toString())
                         .param("standFrom", standCode)
                         .param("standTo", standCode))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()", is(1)))
-                .andExpect(jsonPath("$.items[0].allowedActions.length()", is(0)));
-
+                .andExpect(jsonPath("$.items[0].allowedActions[0]", is("ready")));
         mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId)
                         .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowedActions[0]", is("ready")));
-
+                .andExpect(jsonPath("$.allowedActions.length()", is(0)));
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
 
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("ready")))
                 .andExpect(jsonPath("$.readyAt").isNotEmpty())
                 .andExpect(jsonPath("$.allowedActions.length()", is(0)));
 
-        mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId))
+        // сценарий 37: у техника стала доступна «Отправление ВС»
+        mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowedActions", hasItem("off_block")));
-
+                .andExpect(jsonPath("$.allowedActions", hasItem("closed")));
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"closed\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("closed")));
+                .andExpect(jsonPath("$.status", is("closed")))
+                .andExpect(jsonPath("$.offBlockAt").isNotEmpty());
+
+        org.assertj.core.api.Assertions.assertThat(jdbc.sql("""
+                        select action_type from log.action_log
+                        where turnaround_id = :id and entity = 'turnaround' order by id
+                        """)
+                .param("id", turnaroundId).query(String.class).list()).containsExactly("ready", "off_block");
     }
 
     @Test
-    void readyActionIsNotOfferedUntilAllMandatoryOperationsAreDone() throws Exception {
+    void readyIsRejectedUntilAllMandatoryOperationsAreDone() throws Exception {
         LocalDateTime sta = LocalDate.now().atTime(9, 0);
         LocalDateTime onBlock = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
         long turnaroundId = data.turnaround("RA-73725", "in_service", sta, sta.plusHours(2), onBlock, null, null);
@@ -159,62 +166,42 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.allowedActions.length()", is(0)));
 
+        // сценарий 35
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code", is("MANDATORY_NOT_DONE")));
     }
 
     @Test
-    void readyActionIsNotOfferedWhileProblemsRemainOpen() throws Exception {
-        LocalDateTime sta = LocalDate.now().atTime(9, 0);
-        LocalDateTime onBlock = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
-        long turnaroundId = data.turnaround("RA-73725", "in_service", sta, sta.plusHours(2), onBlock, null, null);
-        data.operation(turnaroundId, "DEBOARD", "done",
-                sta.plusMinutes(5), sta.plusMinutes(15), sta.plusMinutes(15), null);
-        data.operation(turnaroundId, "DEICE", "problem",
-                sta.plusMinutes(15), sta.plusMinutes(25), null, null);
-
-        mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowedActions.length()", is(0)));
-
-        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error.code", is("OPEN_PROBLEMS")));
-    }
-
-    @Test
-    void onlySupervisorCanSendReadyAircraftOffBlock() throws Exception {
+    void onlyAssignedTechnicianSendsReadyAircraftOffBlock() throws Exception {
         LocalDateTime sta = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
         long turnaroundId = data.turnaround("RA-73725", "ready", sta, sta.plusHours(2),
                 sta, sta.plusMinutes(30), null);
 
-        mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician"))
+        mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.allowedActions.length()", is(0)));
-
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"closed\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech12").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"closed\"}"))
                 .andExpect(status().isForbidden());
 
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"closed\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("closed")))
-                .andExpect(jsonPath("$.offBlockAt").isNotEmpty());
+                .andExpect(jsonPath("$.status", is("closed")));
 
-        org.assertj.core.api.Assertions.assertThat(jdbc.sql("""
-                        select count(*) from log.action_log
-                        where action_type = 'off_block' and turnaround_id = :id
-                        """)
-                .param("id", turnaroundId).query(Integer.class).single()).isEqualTo(1);
+        // закрытый оборот только для просмотра
+        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"closed\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("INVALID_TRANSITION")));
     }
 
     @Test
@@ -252,27 +239,10 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
     }
 
     @Test
-    void readinessRequiresAssignedTechnicianAndOtherStatusesAreRejected() throws Exception {
+    void readyFromOtherStatusesIsRejected() throws Exception {
         LocalDateTime sta = LocalDate.now().atTime(9, 0);
-        LocalDateTime onBlock = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
-        long turnaroundId = data.turnaround("RA-73725", "in_service", sta, sta.plusHours(2), onBlock, null, null);
-        data.operation(turnaroundId, "DEBOARD", "done",
-                sta.plusMinutes(5), sta.plusMinutes(15), sta.plusMinutes(15), null);
-
-        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
-
-        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("ready")));
-
         long planned = data.turnaround("RA-89041", "planned", sta, sta.plusHours(2), null, null, null);
         mvc.perform(patch("/api/v1/turnarounds/{id}", planned)
-                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code", is("INVALID_TRANSITION")));

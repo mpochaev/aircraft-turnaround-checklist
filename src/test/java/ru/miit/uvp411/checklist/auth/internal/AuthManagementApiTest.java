@@ -242,7 +242,7 @@ class AuthManagementApiTest extends IntegrationTest {
                         .contentType("application/json").content("""
                                 {"lastName":"Сидоров","reason":"Изменение фамилии"}
                                 """))
-                .andExpect(status().isAccepted());
+                .andExpect(status().isCreated());
         long requestId = latestPersonalRequest();
         keycloakMvc.perform(patch("/api/v1/change-requests/" + requestId)
                         .header("X-Dev-User","sup01").header("X-Dev-Roles","supervisor")

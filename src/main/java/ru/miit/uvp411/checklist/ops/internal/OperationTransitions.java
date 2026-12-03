@@ -55,8 +55,8 @@ public final class OperationTransitions {
                         .map(OperationAction::code)
                         .toList())
                 : new ArrayList<>();
-        if (implementedActions.contains(OperationAction.DELAY_CODE)
-                && OperationAction.DELAY_CODE.permitted(user, technicianLogin)) {
+        // Кнопка смены кода нужна супервайзеру; техник выбирает код при завершении операции
+        if (implementedActions.contains(OperationAction.DELAY_CODE) && user.can("operations.manage")) {
             actions.add(OperationAction.DELAY_CODE.code());
         }
         return List.copyOf(actions);

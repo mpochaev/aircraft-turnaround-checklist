@@ -239,15 +239,19 @@
         ].join('');
         const actions = turnaround.allowedActions || [];
         const buttons = renderActionButtons(actions, {
-            primary: 'off_block',
+            primary: 'ready',
             className: 'btn btn-small',
             attrs: `data-turnaround-id="${turnaround.id}"`,
         });
+        // ФТ-38: пока обязательные операции не выполнены, кнопка видна, но недоступна
+        const waitReady = canManage && turnaround.status === 'in_service' && !actions.includes('ready')
+            ? '<button class="btn btn-small" type="button" disabled title="Доступна, когда выполнены все обязательные операции">Подтвердить готовность</button>'
+            : '';
         const canReplaceTechnician = canManage && !['closed', 'cancelled'].includes(turnaround.status);
         const replaceButton = canReplaceTechnician
             ? `<button class="btn btn-small" type="button" data-turnaround-id="${turnaround.id}" data-change-technician>Заменить техника</button>`
             : '';
-        return `${messages}<div class="turnaround-actions">${buttons}${replaceButton}</div>`;
+        return `${messages}<div class="turnaround-actions">${buttons}${waitReady}${replaceButton}</div>`;
     }
 
     function render(data) {

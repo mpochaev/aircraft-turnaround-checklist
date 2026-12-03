@@ -81,7 +81,7 @@ docs: правила миграций в CONTRIBUTING
 - Право на метод проверяем аннотацией `@PreAuthorize("hasAuthority('код_права')")`. Ограничения на уровне данных («техник видит только свои обороты») проверяем в коде через `CurrentUser.get()`.
 - На логику сервиса пишем тест. Названия тестов можно брать из сценариев ПМИ.
 - Тест на настоящей базе наследуется от `IntegrationTest`: он поднимает PostgreSQL 16 в Docker и создаёт схему миграциями. Тестовые обороты и пользователи создаёт `TestData`. Примеры лежат в `src/test/java/.../log`. Для `./mvnw verify` нужен запущенный Docker.
-- Браузерный E2E техника запускается отдельно: установите Chromium командой `./mvnw -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium" org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.classpathScope=test`, затем выполните `./mvnw -Dplaywright.e2e=true -Dtest=TechnicianChecklistE2ETest test`. Тест использует Chromium и PostgreSQL в Docker.
+- Браузерный E2E полного цикла оборота (`TechnicianChecklistE2ETest`) собирается только в профиле `e2e`. Один раз установите Chromium: `./mvnw -Pe2e -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium" -Dexec.classpathScope=test org.codehaus.mojo:exec-maven-plugin:3.5.0:java`, затем `./mvnw -Pe2e -Dplaywright.e2e=true -Dtest=TechnicianChecklistE2ETest test`.
 
 ## Если что-то сломалось
 

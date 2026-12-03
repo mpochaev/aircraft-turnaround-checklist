@@ -51,10 +51,8 @@
     </table>
     </div>
     <div class="cl-foot">
-        <button type="button" class="btn btn-wide" id="ready" data-action="ready" disabled>Подтвердить готовность</button>
-        <span class="muted" id="readyHint">доступно назначенному технику после выполнения обязательных операций и закрытия проблем</span>
         <button type="button" class="btn btn-wide" id="offBlock" data-action="off_block" disabled>Отправление ВС</button>
-        <span class="muted" id="offHint">станет доступна после подтверждения готовности</span>
+        <span class="muted" id="offHint">станет доступна после подтверждения готовности супервайзером</span>
     </div>
 </main>
 <script type="module">
@@ -166,25 +164,19 @@
             return codes.some((c) => set.has(c));
         }
         if (codes.includes('on_block') || codes.includes('in_service')) return t.status === 'planned';
-        if (codes.includes('ready')) return t.status === 'in_service';
         if (codes.includes('off_block') || codes.includes('closed')) return t.status === 'ready';
         return false;
     }
 
     function syncTurnaroundButtons(t) {
         const onBlock = document.getElementById('onBlock');
-        const ready = document.getElementById('ready');
         const offBlock = document.getElementById('offBlock');
         const canOn = actionAllowed(t, ['on_block', 'in_service']);
-        const canReady = actionAllowed(t, ['ready']);
         const canOff = actionAllowed(t, ['off_block', 'closed']);
         onBlock.disabled = !canOn || turnaroundActionPending;
-        ready.disabled = !canReady || turnaroundActionPending;
         offBlock.disabled = !canOff || turnaroundActionPending;
         onBlock.title = canOn ? '' : 'Доступна в статусе «Запланирован»';
-        ready.title = canReady ? '' : 'Только назначенный техник после выполнения обязательных операций и закрытия проблем';
-        offBlock.title = canOff ? '' : 'Доступна после подтверждения готовности';
-        document.getElementById('readyHint').style.display = canReady ? 'none' : '';
+        offBlock.title = canOff ? '' : 'Доступна после подтверждения готовности супервайзером';
         document.getElementById('offHint').style.display = canOff ? 'none' : '';
     }
 
