@@ -127,6 +127,7 @@ export async function runOperationAction({
     confirmText = '',
     touch = true,
     errorContainer = document.getElementById('page'),
+    requestDelayCode,
     onDone,
 } = {}) {
     const meta = OPERATION_ACTIONS[action];
@@ -160,8 +161,15 @@ export async function runOperationAction({
         body.comment = comment;
     }
     try {
-        const result = await api.patch(`/operations/${operationId}`, body);
-        if (onDone) {
+        const path = `/operations/${operationId}`;
+        const result = await api.patch(path, body).catch(async (error) => {
+            if (action !== 'finish' || error.code !== 'DELAY_CODE_REQUIRED' || !requestDelayCode) {
+                throw error;
+            }
+            const delayCodeId = await requestDelayCode();
+            return delayCodeId === null ? null : api.patch(path, { ...body, delayCodeId });
+        });
+        if (result && onDone) {
             await onDone(result);
         }
         return result;

@@ -159,6 +159,11 @@ public class TurnaroundQueries {
     }
 
     public Optional<Map<String, Object>> lockForTransition(long id) {
+        // NO KEY UPDATE совместим со ссылкой из журнала, а следующий запрос видит изменения после ожидания.
+        if (jdbc.sql("select id from ops.turnaround where id = :id for no key update")
+                .param("id", id).query(Long.class).optional().isEmpty()) {
+            return Optional.empty();
+        }
         return jdbc.sql("""
                         select t.id, t.status, t.ready_at as "readyAt",
                                u.login as "technicianLogin",
@@ -170,7 +175,6 @@ public class TurnaroundQueries {
                         from ops.turnaround t
                         join auth.app_user u on u.id = t.technician_id
                         where t.id = :id
-                        for update of t
                         """)
                 .param("id", id).query().listOfRows().stream().findFirst().map(Rows::clean);
     }

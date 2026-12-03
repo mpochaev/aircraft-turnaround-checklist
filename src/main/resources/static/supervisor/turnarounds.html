@@ -6,6 +6,29 @@
     <title>Обороты</title>
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/ui.css">
+    <style>
+        .turnaround-table { table-layout: fixed; min-width: calc(32rem + var(--operation-columns, 0) * 3.5rem); }
+        .table.turnaround-table th, .table.turnaround-table td {
+            padding-inline: var(--sp-1);
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+        .turnaround-table .flight-column { width: 7rem; }
+        .turnaround-table .aircraft-column { width: 6rem; }
+        .turnaround-table .stand-column { width: 2.5rem; }
+        .turnaround-table .time-column { width: 3.25rem; }
+        .turnaround-table .progress-column { width: 5rem; }
+        .turnaround-table .status-column { width: 8rem; }
+        .table.turnaround-table th[title], .table.turnaround-table td[data-tip] {
+            padding-inline: 0;
+            font-size: var(--fs-small);
+        }
+        .turnaround-table .btn { max-width: 100%; padding-inline: var(--sp-1); white-space: normal; }
+        @media (min-width: 79rem) {
+            .turnaround-table-wrap:not(.wide-operations) { overflow: visible; }
+            .turnaround-table-wrap:not(.wide-operations) td[data-tip]:hover::after { left: auto; right: 0; width: 16rem; }
+        }
+    </style>
 </head>
 <body>
 <header class="app-header"></header>
@@ -28,8 +51,8 @@
         <label><input type="checkbox" id="onlyIssues"> только с отставанием или проблемой</label>
         <span class="muted small" id="updated"></span>
     </div>
-    <div class="table-wrap">
-        <table class="table compact">
+    <div class="table-wrap turnaround-table-wrap">
+        <table class="table compact turnaround-table">
             <thead id="head"></thead>
             <tbody id="rows"></tbody>
         </table>
@@ -48,7 +71,24 @@
 <script type="module">
     import { startPage, showError, every } from '/js/layout.js';
     import { api } from '/js/api.js';
+    import { TURNAROUND_ACTIONS } from '/js/actions.js';
     import { time, today, localIso, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, escapeHtml } from '/js/format.js';
+    import { confirmDialog } from '/js/ui.js';
+
+    const operationHeadings = new Map([
+        ['STAIRS', 'Трап'],
+        ['DEBOARD', 'Высадка'],
+        ['UNLOAD', 'Выгрузка'],
+        ['INSPECT', 'Осмотр'],
+        ['WATER', 'Санузлы'],
+        ['FUEL', 'Заправка'],
+        ['CLEAN', 'Уборка'],
+        ['CATERING', 'Питание'],
+        ['LOAD', 'Загрузка'],
+        ['BOARD', 'Посадка'],
+        ['DEICE', 'ПОО'],
+        ['CLOSE', 'Закрытие'],
+    ]);
 
     const me = await startPage({ active: 'turnarounds' });
     const dateInput = document.getElementById('date');
@@ -56,9 +96,11 @@
     const standTo = document.getElementById('standTo');
     const airlineSelect = document.getElementById('airlineId');
     const onlyIssues = document.getElementById('onlyIssues');
+    const tableWrap = document.querySelector('.turnaround-table-wrap');
     const rows = document.getElementById('rows');
     const head = document.getElementById('head');
     const pager = document.getElementById('pager');
+    const pendingReady = new Set();
     const pageSize = 50;
     const storageKey = `supervisor-turnarounds:${me.login}`;
     const saved = readFilters();
@@ -115,10 +157,17 @@
     function renderHead() {
         const selected = new Set(selectedOperationCodes());
         const columns = state.operations.filter((operation) => selected.has(operation.code));
+        tableWrap.style.setProperty('--operation-columns', columns.length);
+        tableWrap.classList.toggle('wide-operations', columns.length > operationHeadings.size);
         head.innerHTML = `<tr>
-            <th>Оборот</th><th>Борт / тип</th><th>Ст.</th><th>Пост.</th>
-            ${columns.map((operation) => `<th title="${escapeHtml(operation.name)}">${escapeHtml(operation.name)}</th>`).join('')}
-            <th>Прогресс</th><th>Статус</th>
+            <th class="flight-column">Оборот</th><th class="aircraft-column">Борт / тип</th>
+            <th class="stand-column">Ст.</th><th class="time-column">Пост.</th>
+            ${columns.map((operation) => {
+                const name = escapeHtml(operation.name);
+                const heading = escapeHtml(operationHeadings.get(operation.code) ?? operation.name);
+                return `<th title="${name}" aria-label="${name}">${heading}</th>`;
+            }).join('')}
+            <th class="progress-column">Прогресс</th><th class="status-column">Статус</th>
         </tr>`;
         return columns;
     }
@@ -171,8 +220,9 @@
             turnaround.delayRisk && ['planned', 'in_service'].includes(turnaround.status)
                 ? '<br><b>риск задержки</b>' : '',
         ].join('');
+        const disabled = pendingReady.has(String(turnaround.id)) ? 'disabled' : '';
         const action = turnaround.allowedActions?.includes('ready')
-            ? `<br><button class="btn btn-primary" type="button" data-ready="${turnaround.id}">Подтвердить готовность</button>`
+            ? `<br><button class="btn btn-primary" type="button" data-ready="${turnaround.id}" ${disabled}>Подтвердить готовность</button>`
             : '';
         return `${messages}${action}`;
     }
@@ -294,13 +344,25 @@
         const button = event.target.closest('button[data-ready]');
         if (button) {
             event.stopPropagation();
+            const turnaroundId = button.dataset.ready;
+            if (pendingReady.has(turnaroundId)) return;
+            pendingReady.add(turnaroundId);
             button.disabled = true;
             try {
-                await api.patch(`/turnarounds/${button.dataset.ready}`, { status: 'ready' });
-                await load(false);
+                const action = TURNAROUND_ACTIONS.ready;
+                const confirmed = await confirmDialog({
+                    ...action.confirm,
+                    text: button.closest('tr').cells[0].textContent.trim(),
+                });
+                if (confirmed) {
+                    await api.patch(`/turnarounds/${turnaroundId}`, action.body);
+                    await load(false);
+                }
             } catch (error) {
-                button.disabled = false;
                 showError(document.getElementById('page'), error);
+            } finally {
+                pendingReady.delete(turnaroundId);
+                rows.querySelector(`button[data-ready="${CSS.escape(turnaroundId)}"]`)?.removeAttribute('disabled');
             }
             return;
         }

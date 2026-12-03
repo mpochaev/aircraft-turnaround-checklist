@@ -2,6 +2,7 @@ package ru.miit.uvp411.checklist.ops;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -248,6 +250,44 @@ class OperationRoutingApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.turnaround.status", is("ready")))
                 .andExpect(jsonPath("$.turnaround.progress.done", is(2)))
                 .andExpect(jsonPath("$.turnaround.progress.total", is(2)));
+        assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
+    }
+
+    @Test
+    void turnaroundBecomesReadyWhenLastMandatoryOperationsFinishConcurrently() throws Exception {
+        Fixture fixture = operation("in_service", "in_progress");
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        long secondOperation = data.operation(fixture.turnaround(), "CLEAN", "in_progress",
+                now.minusMinutes(2), now.plusMinutes(10), null, null);
+        String finishBody = "{\"status\":\"done\"}";
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var responses = transaction.execute(result -> {
+                // Обе отметки доходят до пересчёта готовности до снятия блокировки оборота.
+                jdbc.sql("select id from ops.turnaround where id = :id for no key update")
+                        .param("id", fixture.turnaround()).query(Long.class).single();
+                int lockHolder = jdbc.sql("select pg_backend_pid()").query(Integer.class).single();
+                var first = workers.submit(() -> mvc.perform(technicianPatch(fixture.operation(), finishBody)));
+                var second = workers.submit(() -> mvc.perform(technicianPatch(secondOperation, finishBody)));
+                await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.sql("""
+                        with recursive waiting(pid) as (
+                            select :lockHolder
+                            union
+                            select a.pid from pg_stat_activity a
+                                join waiting w on w.pid = any(pg_blocking_pids(a.pid))
+                        )
+                        select count(*) = 3 from waiting
+                        """).param("lockHolder", lockHolder).query(Boolean.class).single());
+                return List.of(first, second);
+            });
+            for (var response : responses) {
+                response.get(8, TimeUnit.SECONDS).andExpect(status().isOk());
+            }
+        }
+
+        mvc.perform(get("/api/v1/turnarounds/{id}", fixture.turnaround()))
+                .andExpect(jsonPath("$.status", is("ready")))
+                .andExpect(jsonPath("$.mandatoryDone", is(2)));
         assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
     }
 
