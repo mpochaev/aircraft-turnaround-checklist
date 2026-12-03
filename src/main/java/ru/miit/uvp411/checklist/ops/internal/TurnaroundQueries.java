@@ -178,7 +178,8 @@ public class TurnaroundQueries {
         String summarySql = """
                 select count(*) as total,
                        count(*) filter (where p.problems > 0) as problems,
-                       count(*) filter (where exists (select 1 from ops.operation_exec delayed
+                       count(*) filter (where t.status not in ('closed', 'cancelled')
+                           and exists (select 1 from ops.operation_exec delayed
                            where delayed.turnaround_id = t.id and delayed.status <> 'not_required' and
                 """ + OPERATION_LAG.replace("e.", "delayed.") + """
                            > 0)) as delayed
@@ -238,6 +239,49 @@ public class TurnaroundQueries {
                 .stream().findFirst().map(Rows::clean);
     }
 
+    public Optional<Map<String, Object>> lockForTransition(long id) {
+        if (jdbc.sql("select id from ops.turnaround where id = :id for no key update")
+                .param("id", id).query(Long.class).optional().isEmpty()) {
+            return Optional.empty();
+        }
+        return jdbc.sql("""
+                        select t.id, t.status, t.ready_at as "readyAt",
+                               u.login as "technicianLogin",
+                               (select count(*) from ops.operation_exec e
+                                 where e.turnaround_id = t.id and e.is_mandatory and e.status = 'done')
+                                   as "mandatoryDone",
+                               (select count(*) from ops.operation_exec e
+                                 where e.turnaround_id = t.id and e.is_mandatory) as "mandatoryTotal",
+                               (select count(*) from ops.operation_exec e
+                                 where e.turnaround_id = t.id and e.status = 'problem') as problems
+                        from ops.turnaround t
+                        join auth.app_user u on u.id = t.technician_id
+                        where t.id = :id
+                        """)
+                .param("id", id).query().listOfRows().stream().findFirst().map(Rows::clean);
+    }
+
+    public void markInService(long id) {
+        jdbc.sql("""
+                        update ops.turnaround
+                           set status = 'in_service', on_block_at = localtimestamp
+                         where id = :id and status = 'planned'
+                        """)
+                .param("id", id).update();
+    }
+
+    public void shiftPlanToActualOnBlock(long id) {
+        jdbc.sql("""
+                        update ops.operation_exec e
+                           set planned_start = e.planned_start + (t.on_block_at - f.sta),
+                               planned_end = e.planned_end + (t.on_block_at - f.sta)
+                          from ops.turnaround t
+                          join ops.flight f on f.id = t.arr_flight_id
+                         where t.id = :id and e.turnaround_id = t.id
+                        """)
+                .param("id", id).update();
+    }
+
     public record LockedTurnaround(long id, String status, int technicianId, String technicianLogin) {
     }
 
@@ -260,33 +304,19 @@ public class TurnaroundQueries {
                 .param("technicianId", technicianId).param("id", turnaroundId).update();
     }
 
-    /** У оборота есть обязательные операции, и все они выполнены. */
-    boolean allMandatoryOperationsDone(long turnaroundId) {
-        return Boolean.TRUE.equals(jdbc.sql("""
-                        select count(*) > 0 and count(*) filter (where status <> 'done') = 0
-                        from ops.operation_exec
-                        where turnaround_id = :id and is_mandatory
-                        """)
-                .param("id", turnaroundId).query(Boolean.class).single());
-    }
-
-    /** Подтверждение готовности: in_service -> ready, время готовности ставит сервер. */
     void markReady(long turnaroundId) {
         jdbc.sql("update ops.turnaround set status = 'ready', ready_at = localtimestamp where id = :id and status = 'in_service'")
+                .param("id", turnaroundId).update();
+    }
+
+    void markOffBlock(long turnaroundId) {
+        jdbc.sql("update ops.turnaround set status = 'closed', off_block_at = localtimestamp where id = :id and status = 'ready'")
                 .param("id", turnaroundId).update();
     }
 
     void cancel(long turnaroundId, String reason) {
         jdbc.sql("update ops.turnaround set status = 'cancelled', cancel_reason = :reason where id = :id")
                 .param("reason", reason).param("id", turnaroundId).update();
-    }
-
-    boolean mandatoryOperationsDone(long turnaroundId) {
-        return jdbc.sql("""
-                        select not exists (select 1 from ops.operation_exec
-                            where turnaround_id = :id and is_mandatory and status <> 'done')
-                        """)
-                .param("id", turnaroundId).query(Boolean.class).single();
     }
 
     boolean aircraftBusy(long aircraftId, long exceptTurnaroundId) {

@@ -2,11 +2,17 @@ package ru.miit.uvp411.checklist.ops.web;
 
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -26,6 +32,8 @@ import ru.miit.uvp411.checklist.ops.internal.TurnaroundQueries;
 import ru.miit.uvp411.checklist.ops.internal.TurnaroundPatchRequest;
 import ru.miit.uvp411.checklist.ops.internal.TurnaroundRequest;
 import ru.miit.uvp411.checklist.ops.internal.TurnaroundService;
+import ru.miit.uvp411.checklist.ops.internal.TurnaroundTransitionRequest;
+import ru.miit.uvp411.checklist.ops.internal.TurnaroundTransitions;
 import ru.miit.uvp411.checklist.shared.error.ApiError;
 import ru.miit.uvp411.checklist.shared.error.ApiException;
 import ru.miit.uvp411.checklist.shared.security.CurrentUser;
@@ -45,12 +53,14 @@ class TurnaroundController {
     private final TurnaroundQueries queries;
     private final OperationService operationService;
     private final TurnaroundService turnaroundService;
+    private final TurnaroundTransitions transitions;
 
     TurnaroundController(TurnaroundQueries queries, OperationService operationService,
-                         TurnaroundService turnaroundService) {
+                         TurnaroundService turnaroundService, TurnaroundTransitions transitions) {
         this.queries = queries;
         this.operationService = operationService;
         this.turnaroundService = turnaroundService;
+        this.transitions = transitions;
     }
 
     /**
@@ -58,6 +68,17 @@ class TurnaroundController {
      * Это проверка на уровне данных: право на метод есть у всех, а что вернуть, решает сервер.
      */
     @GetMapping
+    @Operation(summary = "Получить список оборотов",
+            description = """
+                    Возвращает обороты, доступные текущему пользователю: супервайзер видит все, техник — назначенные ему.
+                    Фильтры: дата или диапазон до 92 дней, статусы, авиакомпания, борт, тип ВС, номер рейса, диапазон стоянок
+                    и только обороты с проблемами или фактическим отставанием. Список постраничный (page от 1, size 1–100,
+                    по умолчанию 1 и 50). Ответ содержит total, summary (problems и delayed; закрытые и отменённые
+                    не включаются в delayed), операции и разрешённые для текущего пользователя allowedActions.
+                    """)
+    @ApiResponse(responseCode = "200", description = "Страница оборотов")
+    @ApiResponse(responseCode = "400", description = "Некорректные фильтры",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     Map<String, Object> list(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
@@ -97,23 +118,63 @@ class TurnaroundController {
 
     @PostMapping
     @PreAuthorize("hasAuthority('turnarounds.create')")
+    @Operation(summary = "Создать оборот",
+            description = "Проверяет рейсы, самолёт, стоянку и техника; сохраняет снимок нормативов и план операций.")
+    @ApiResponse(responseCode = "201", description = "Оборот и созданный план")
+    @ApiResponse(responseCode = "409", description = "Рейс или ресурсы заняты",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     ResponseEntity<Map<String, Object>> create(@Valid @RequestBody TurnaroundRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(turnaroundService.create(request));
     }
 
     @PatchMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('turnarounds.manage', 'turnarounds.service')")
+    @Operation(summary = "Изменить состояние или техника оборота", description = """
+            Постановка ВС (in_service) и отправление (closed) отмечает назначенный техник, право turnarounds.service.
+            Готовность (ready) подтверждает супервайзер, право turnarounds.manage, только когда выполнены все
+            обязательные операции, иначе 409 MANDATORY_NOT_DONE. Супервайзер также отменяет запланированный оборот
+            с причиной и заменяет техника. Доступные пользователю переходы возвращаются в allowedActions.
+            """)
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
+            mediaType = "application/json", schema = @Schema(implementation = TurnaroundPatchRequest.class),
+            examples = {
+                @ExampleObject(name = "Постановка ВС", value = "{\"status\":\"in_service\"}"),
+                @ExampleObject(name = "Готовность", value = "{\"status\":\"ready\"}"),
+                @ExampleObject(name = "Отправление ВС", value = "{\"status\":\"closed\"}"),
+                @ExampleObject(name = "Отмена", value = "{\"status\":\"cancelled\",\"cancelReason\":\"Рейс отменён\"}"),
+                @ExampleObject(name = "Замена техника", value = "{\"technicianId\":12}")
+            }))
+    @ApiResponse(responseCode = "200", description = "Оборот после изменения")
+    @ApiResponse(responseCode = "403", description = "Недостаточно прав",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(responseCode = "409", description = "Недопустимый переход или обязательные операции не выполнены (MANDATORY_NOT_DONE)",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(responseCode = "422", description = "Некорректные поля или причина отмены",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     Map<String, Object> update(@PathVariable long id, @RequestBody TurnaroundPatchRequest request) {
         if (id <= 0) {
             throw ApiException.validation("id", id, "Идентификатор должен быть положительным");
         }
-        turnaroundService.update(id, request);
+        if (request != null && ("in_service".equals(request.status())
+                || "ready".equals(request.status()) || "closed".equals(request.status()))) {
+            if (request.cancelReason() != null || request.technicianId() != null) {
+                throw ApiException.validation("status", request.status(),
+                        "Переход статуса не может содержать другие изменения");
+            }
+            transitions.update(id, new TurnaroundTransitionRequest(request.status()));
+        } else {
+            turnaroundService.update(id, request);
+        }
         CurrentUser user = CurrentUser.get();
         Map<String, Object> row = queries.row(id).orElseThrow(() -> ApiException.notFound("Оборот"));
         return withOperationActions(row, user);
     }
 
     @GetMapping("/{id}")
+    @Operation(summary = "Получить оборот с операциями и разрешёнными действиями")
+    @ApiResponse(responseCode = "200", description = "Оборот с планом, фактом, прогрессом и allowedActions")
+    @ApiResponse(responseCode = "404", description = "Оборот не найден",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     Map<String, Object> one(@PathVariable long id) {
         CurrentUser user = CurrentUser.get();
         Map<String, Object> t = queries.byId(id).orElseThrow(() -> ApiException.notFound("Оборот"));
@@ -125,15 +186,14 @@ class TurnaroundController {
                 .map(operation -> operationService.withAllowedActions(operation, (String) t.get("status"),
                         (String) t.get("technicianLogin"), user))
                 .toList());
-        body.put("allowedActions", TurnaroundService.allowedActions((String) t.get("status"),
-                number(t.get("mandatoryDone")), number(t.get("mandatoryTotal")), user));
+        body.put("allowedActions", turnaroundAllowedActions(t, user));
         return body;
     }
 
     private Map<String, Object> withOperationActions(Map<String, Object> source, CurrentUser user) {
         Map<String, Object> row = new LinkedHashMap<>(source);
         String status = (String) row.get("status");
-        String technicianLogin = (String) row.remove("technicianLogin");
+        String technicianLogin = (String) row.get("technicianLogin");
         Object rawOperations = row.get("operations");
         if (!(rawOperations instanceof List<?> operations)) {
             throw new IllegalStateException("Запрос оборота вернул operations не в виде списка");
@@ -151,14 +211,29 @@ class TurnaroundController {
             });
             return operationService.withAllowedActions(fields, status, technicianLogin, user);
         }).toList());
-        int done = 0;
-        int total = -1;   // нет данных о прогрессе: готовность не предлагаем
-        if (row.get("progress") instanceof Map<?, ?> progress) {
+        row.put("allowedActions", turnaroundAllowedActions(row, user));
+        row.remove("technicianLogin");
+        return row;
+    }
+
+    private List<String> turnaroundAllowedActions(Map<String, Object> turnaround, CurrentUser user) {
+        int done = number(turnaround.get("mandatoryDone"));
+        int total = number(turnaround.get("mandatoryTotal"));
+        if (turnaround.get("progress") instanceof Map<?, ?> progress) {
             done = number(progress.get("done"));
             total = number(progress.get("total"));
         }
-        row.put("allowedActions", TurnaroundService.allowedActions(status, done, total, user));
-        return row;
+        List<String> actions = new ArrayList<>(TurnaroundService.allowedActions(
+                (String) turnaround.get("status"), user));
+        Map<String, Object> transitionView = new LinkedHashMap<>(turnaround);
+        transitionView.put("mandatoryDone", done);
+        transitionView.put("mandatoryTotal", total);
+        for (String action : transitions.allowedActions(transitionView, user)) {
+            if (!actions.contains(action)) {
+                actions.add(action);
+            }
+        }
+        return List.copyOf(actions);
     }
 
     private static int number(Object value) {

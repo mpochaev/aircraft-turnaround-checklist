@@ -2,6 +2,7 @@ package ru.miit.uvp411.checklist.ops.internal;
 
 import java.util.List;
 import java.util.Set;
+import java.util.ArrayList;
 
 import org.springframework.http.HttpStatus;
 
@@ -38,18 +39,27 @@ public final class OperationTransitions {
     static List<String> allowedActions(String status, boolean mandatory, boolean waitingForPredecessors,
                                        String turnaroundStatus, String technicianLogin, CurrentUser user,
                                        Set<OperationAction> implementedActions) {
-        if (!"in_service".equals(turnaroundStatus)) {
+        boolean inService = "in_service".equals(turnaroundStatus);
+        boolean readyForDelayCode = "ready".equals(turnaroundStatus) && user.can("operations.manage");
+        if (!inService && !readyForDelayCode) {
             return List.of();
         }
-        return TRANSITIONS.stream()
-                .filter(transition -> transition.from().equals(status))
-                .map(Transition::action)
-                .filter(implementedActions::contains)
-                .filter(action -> action.permitted(user, technicianLogin))
-                .filter(action -> action != OperationAction.START || !waitingForPredecessors)
-                .filter(action -> action != OperationAction.NOT_REQUIRED || !mandatory)
-                .map(OperationAction::code)
-                .toList();
+        List<String> actions = inService
+                ? new ArrayList<>(TRANSITIONS.stream()
+                        .filter(transition -> transition.from().equals(status))
+                        .map(Transition::action)
+                        .filter(implementedActions::contains)
+                        .filter(action -> action.permitted(user, technicianLogin))
+                        .filter(action -> action != OperationAction.START || !waitingForPredecessors)
+                        .filter(action -> action != OperationAction.NOT_REQUIRED || !mandatory)
+                        .map(OperationAction::code)
+                        .toList())
+                : new ArrayList<>();
+        // Кнопка смены кода нужна супервайзеру; техник выбирает код при завершении операции
+        if (implementedActions.contains(OperationAction.DELAY_CODE) && user.can("operations.manage")) {
+            actions.add(OperationAction.DELAY_CODE.code());
+        }
+        return List.copyOf(actions);
     }
 
     private record Transition(String from, String to, OperationAction action) {

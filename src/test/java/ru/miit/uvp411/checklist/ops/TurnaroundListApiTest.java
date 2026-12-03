@@ -76,8 +76,9 @@ class TurnaroundListApiTest extends IntegrationTest {
 
     @Test
     void onlyIssuesUsesProblemsAndObservedOperationLagNotForecastRisk() throws Exception {
+        // своя дата: на «через 2 дня» обороты создают и другие тесты
         LocalDateTime arrivalAt = LocalDateTime.now().withSecond(0).withNano(0)
-                .plusDays(2).withHour(10);
+                .plusDays(57).withHour(10);
         long forecastRisk = data.turnaround("RA-73725", "planned", arrivalAt, arrivalAt.plusMinutes(35),
                 null, null, null);
         data.operation(forecastRisk, "DEICE", "not_started",

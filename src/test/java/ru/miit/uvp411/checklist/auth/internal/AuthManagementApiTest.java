@@ -89,7 +89,7 @@ class AuthManagementApiTest extends IntegrationTest {
                         .content("""
                                 {"lastName":"Сидоров","reason":"Изменение фамилии"}
                                 """))
-                .andExpect(status().isAccepted())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("pending"));
         keycloakMvc.perform(get("/api/v1/me")
                         .header("X-Dev-User","tech07").header("X-Dev-Roles","technician"))
@@ -195,7 +195,7 @@ class AuthManagementApiTest extends IntegrationTest {
                         .content("""
                                 {"lastName":"Сидоров","firstName":"Павел","middleName":"Сергеевич","reason":"Изменение ФИО"}
                                 """))
-                .andExpect(status().isAccepted());
+                .andExpect(status().isCreated());
         long requestId = latestPersonalRequest();
         when(keycloak.findUsers("tech07")).thenReturn(List.of(json("""
                 {"id":"kc-tech07","username":"tech07","enabled":true,"firstName":"Пётр","lastName":"Иванов",
@@ -242,7 +242,7 @@ class AuthManagementApiTest extends IntegrationTest {
                         .contentType("application/json").content("""
                                 {"lastName":"Сидоров","reason":"Изменение фамилии"}
                                 """))
-                .andExpect(status().isAccepted());
+                .andExpect(status().isCreated());
         long requestId = latestPersonalRequest();
         keycloakMvc.perform(patch("/api/v1/change-requests/" + requestId)
                         .header("X-Dev-User","sup01").header("X-Dev-Roles","supervisor")

@@ -102,5 +102,3 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status).body(ApiError.of(code, message, details, RequestIdFilter.current()));
     }
 }
-
-

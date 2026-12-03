@@ -1,6 +1,7 @@
 package ru.miit.uvp411.checklist.ops.internal;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,7 +30,8 @@ public class OperationQueries {
     /** Вызывается внутри транзакции OperationService. Другие операции того же оборота не блокируются. */
     public Optional<OperationContext> lockById(long id) {
         return jdbc.sql("""
-                        select e.*, t.status as turnaround_status, t.technician_id, u.login as technician_login
+                        select e.*, t.status as turnaround_status, t.technician_id, u.login as technician_login,
+                               t.on_block_at
                         from ops.operation_exec e
                         join ops.turnaround t on t.id = e.turnaround_id
                         join auth.app_user u on u.id = t.technician_id
@@ -48,7 +50,8 @@ public class OperationQueries {
                                 rs.getObject("executor_id", Integer.class), rs.getObject("delay_code_id", Integer.class),
                                 rs.getString("comment")),
                         new OperationContext.Turnaround(rs.getLong("turnaround_id"), rs.getString("turnaround_status"),
-                                rs.getInt("technician_id"), rs.getString("technician_login")), List.of()))
+                                rs.getInt("technician_id"), rs.getString("technician_login"),
+                                rs.getObject("on_block_at", LocalDateTime.class)), List.of()))
                 .optional()
                 .map(context -> new OperationContext(context.operation(), context.turnaround(), predecessors(id)));
     }
@@ -88,6 +91,11 @@ public class OperationQueries {
                 .single();
     }
 
+    void updateDelayCode(long id, int delayCodeId) {
+        jdbc.sql("update ops.operation_exec set delay_code_id = :delayCodeId where id = :id")
+                .param("id", id).param("delayCodeId", delayCodeId).update();
+    }
+
     void finish(long id, LocalDateTime actualEnd, int executorId, Integer delayCodeId) {
         jdbc.sql("""
                         update ops.operation_exec
@@ -108,6 +116,55 @@ public class OperationQueries {
                         """)
                 .param("id", id).param("status", status).param("comment", comment)
                 .update();
+    }
+
+    void revert(long id, String status, String comment) {
+        jdbc.sql("""
+                        update ops.operation_exec
+                           set status = :status,
+                               actual_start = case when :status = 'not_started' then null else actual_start end,
+                               actual_end = null,
+                               executor_id = case when :status = 'not_started' then null else executor_id end,
+                               delay_code_id = null,
+                               comment = :comment
+                         where id = :id
+                        """)
+                .param("id", id).param("status", status).param("comment", comment).update();
+    }
+
+    record PlanEntry(long id, String operationCode, int seqNo, int durationMin, boolean mandatory,
+                     String status, List<String> after) {
+    }
+
+    List<PlanEntry> planEntries(long turnaroundId) {
+        return jdbc.sql("""
+                        select e.id, o.code as "operationCode", e.seq_no as "seqNo",
+                               e.duration_min as "durationMin", e.is_mandatory as mandatory, e.status,
+                               coalesce(string_agg(prev.code, ',' order by pe.seq_no), '') as after
+                        from ops.operation_exec e
+                        join ref.operation o on o.id = e.operation_id
+                        left join ops.exec_dependency d on d.exec_id = e.id
+                        left join ops.operation_exec pe on pe.id = d.prev_exec_id
+                        left join ref.operation prev on prev.id = pe.operation_id
+                        where e.turnaround_id = :id
+                        group by e.id, o.code
+                        order by e.seq_no
+                        """)
+                .param("id", turnaroundId)
+                .query((rs, row) -> new PlanEntry(rs.getLong("id"), rs.getString("operationCode"),
+                        rs.getInt("seqNo"), rs.getInt("durationMin"), rs.getBoolean("mandatory"),
+                        rs.getString("status"), Arrays.stream(rs.getString("after").split(","))
+                        .filter(code -> !code.isBlank()).toList()))
+                .list();
+    }
+
+    void updatePlannedTimes(long id, LocalDateTime plannedStart, LocalDateTime plannedEnd) {
+        jdbc.sql("""
+                        update ops.operation_exec
+                           set planned_start = :plannedStart, planned_end = :plannedEnd
+                         where id = :id
+                        """)
+                .param("id", id).param("plannedStart", plannedStart).param("plannedEnd", plannedEnd).update();
     }
 
     /** Повторное чтение после обработчика: клиент получает сохранённые значения, а не старый снимок. */

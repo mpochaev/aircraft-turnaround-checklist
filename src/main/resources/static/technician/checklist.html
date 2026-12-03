@@ -11,6 +11,24 @@
         .cl-head-actions { margin-left: auto; display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
         .cl-mark { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
         .cl-foot { display: flex; gap: var(--sp-4); align-items: center; margin-top: var(--sp-4); flex-wrap: wrap; }
+        .cl-status { display: inline-block; font-weight: 600; }
+        .cl-comment { display: block; margin-top: var(--sp-1); overflow-wrap: anywhere; }
+        .cl-reaction { display: block; margin-top: var(--sp-1); padding-left: var(--sp-2); border-left: 3px solid currentColor; overflow-wrap: anywhere; }
+        .cl-table-wrap { width: 100%; overflow-x: auto; }
+        @media (max-width: 1100px) {
+            .page { padding: var(--sp-4); }
+            .cl-head { flex-direction: column; }
+            .cl-head-actions { width: 100%; margin-left: 0; justify-content: flex-start; }
+            .cl-table-wrap > .table { min-width: 820px; }
+            .cl-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+            .cl-foot .btn { width: 100%; min-height: 48px; }
+        }
+        @media (max-width: 700px) {
+            .page { padding: var(--sp-3); }
+            .cl-head-actions .btn { width: 100%; min-height: 48px; }
+            .cl-table-wrap > .table { min-width: 780px; }
+            .cl-foot { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+        }
     </style>
 </head>
 <body class="touch">
@@ -26,19 +44,23 @@
             <button type="button" class="btn btn-wide" id="onBlock" data-action="on_block" disabled>Постановка ВС</button>
         </div>
     </div>
+    <div class="cl-table-wrap">
     <table class="table">
         <thead><tr><th>№</th><th>Операция</th><th>План</th><th>Факт</th><th>Отметка</th></tr></thead>
         <tbody id="rows"></tbody>
     </table>
+    </div>
     <div class="cl-foot">
         <button type="button" class="btn btn-wide" id="offBlock" data-action="off_block" disabled>Отправление ВС</button>
-        <span class="muted" id="offHint">станет доступна после подтверждения готовности</span>
+        <span class="muted" id="offHint">станет доступна после подтверждения готовности супервайзером</span>
     </div>
 </main>
 <script type="module">
     import { startPage, showError, every } from '/js/layout.js';
     import { api } from '/js/api.js';
-    import { time, TURNAROUND_STATUS, operationClass, minutesBetween, localIso, escapeHtml } from '/js/format.js';
+    import {
+        time, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, minutesBetween, localIso, escapeHtml,
+    } from '/js/format.js';
     import {
         renderActionButtons, runOperationAction, runTurnaroundAction, bindActionClicks, OPERATION_ACTIONS,
     } from '/js/actions.js';
@@ -48,6 +70,10 @@
     const page = document.getElementById('page');
     let turnaround = null;
     let delayCodes = [];
+    let loadSequence = 0;
+    let turnaroundActionPending = false;
+    const pendingOperations = new Set();
+    const rowCache = new Map();
 
     try {
         const delayData = await api.get('/ref/delay-codes', { isActive: 'true' });
@@ -95,16 +121,18 @@
     }
 
     function mark(op, byCode, byId) {
-        if (op.status === 'not_required') return 'Не требуется';
+        const label = `<span class="cl-status">${escapeHtml(OPERATION_STATUS[op.status] || op.status)}</span>`;
+        const pending = pendingOperations.has(String(op.id));
+        if (op.status === 'not_required') return label;
         if (op.status === 'problem') {
-            const actions = renderActionButtons(op.allowedActions || [], { primary: 'resolve' });
-            return `<span class="cl-mark">! Проблема: ${escapeHtml(op.comment || '')}${actions ? ' ' + actions : ''}</span>`;
+            const actions = renderActionButtons(op.allowedActions || [], { primary: 'resolve', disabled: pending });
+            return `<span class="cl-mark">${label}<span class="cl-comment">Комментарий техника: ${escapeHtml(op.comment || '—')}</span>${actions}</span>`;
         }
         if (op.status === 'done') {
             const lag = op.delayMin != null ? op.delayMin : minutesBetween(op.plannedEnd, op.actualEnd);
             const code = delayCodeLabel(op);
-            const actions = renderActionButtons(op.allowedActions || []);
-            return `<span class="cl-mark">Выполнена${lag > 0 ? `, +${lag} мин` : ''}${code ? `, код ${escapeHtml(code)}` : ''}${actions ? ' ' + actions : ''}</span>`;
+            const actions = renderActionButtons(op.allowedActions || [], { disabled: pending });
+            return `<span class="cl-mark">${label}${lag > 0 ? `, +${lag} мин` : ''}${code ? `, код ${escapeHtml(code)}` : ''}${actions}</span>`;
         }
 
         const waits = predecessorNames(op, byCode, byId);
@@ -115,16 +143,19 @@
         if (op.status === 'in_progress') {
             const passed = op.elapsedMin != null ? op.elapsedMin : minutesBetween(op.actualStart, localIso());
             const actions = (op.allowedActions && op.allowedActions.length)
-                ? renderActionButtons(op.allowedActions, { primary: 'finish' })
+                ? renderActionButtons(op.allowedActions, { primary: 'finish', disabled: pending })
                 : `<button type="button" class="btn" disabled>Завершить</button>
                     <button type="button" class="btn" disabled>Проблема</button>`;
-            return `<span class="cl-mark" data-op-id="${op.id}">${actions} (${passed} / ${op.durationMin} мин)${waitHtml ? ' ' + waitHtml : ''}</span>`;
+            const reaction = op.comment
+                ? `<span class="cl-reaction"><b>Ответ супервайзера:</b> ${escapeHtml(op.comment)}</span>`
+                : '';
+            return `<span class="cl-mark">${label}${reaction}${actions} (${passed} / ${op.durationMin} мин)${waitHtml ? ' ' + waitHtml : ''}</span>`;
         }
 
         const actions = (op.allowedActions && op.allowedActions.length)
-            ? renderActionButtons(op.allowedActions, { primary: 'start' })
+            ? renderActionButtons(op.allowedActions, { primary: 'start', disabled: pending })
             : '<button type="button" class="btn" disabled>Начать</button>';
-        return `<span class="cl-mark" data-op-id="${op.id}">${actions}${waitHtml ? ' ' + waitHtml : ''}</span>`;
+        return `<span class="cl-mark">${label}${actions}${waitHtml ? ' ' + waitHtml : ''}</span>`;
     }
 
     function actionAllowed(t, codes) {
@@ -133,7 +164,6 @@
             return codes.some((c) => set.has(c));
         }
         if (codes.includes('on_block') || codes.includes('in_service')) return t.status === 'planned';
-        if (codes.includes('ready')) return t.status === 'in_service';
         if (codes.includes('off_block') || codes.includes('closed')) return t.status === 'ready';
         return false;
     }
@@ -143,16 +173,63 @@
         const offBlock = document.getElementById('offBlock');
         const canOn = actionAllowed(t, ['on_block', 'in_service']);
         const canOff = actionAllowed(t, ['off_block', 'closed']);
-        onBlock.disabled = !canOn;
-        offBlock.disabled = !canOff;
+        onBlock.disabled = !canOn || turnaroundActionPending;
+        offBlock.disabled = !canOff || turnaroundActionPending;
         onBlock.title = canOn ? '' : 'Доступна в статусе «Запланирован»';
-        offBlock.title = canOff ? '' : 'Доступна после подтверждения готовности';
+        offBlock.title = canOff ? '' : 'Доступна после подтверждения готовности супервайзером';
         document.getElementById('offHint').style.display = canOff ? 'none' : '';
     }
 
+    function renderRows(t) {
+        const rows = document.getElementById('rows');
+        const byCode = Object.fromEntries(t.operations.map((o) => [o.operationCode, o]));
+        const byId = Object.fromEntries(t.operations.map((o) => [o.id, o]));
+        const now = localIso();
+        const present = new Set();
+        performance.clearMarks('checklist-render:start');
+        performance.clearMarks('checklist-render:end');
+        performance.clearMeasures('checklist-render');
+        performance.mark('checklist-render:start');
+
+        t.operations.forEach((op, index) => {
+            const key = String(op.id);
+            present.add(key);
+            let row = rowCache.get(key);
+            if (!row) {
+                row = document.createElement('tr');
+                row.dataset.opId = key;
+                rowCache.set(key, row);
+            }
+            const content = `
+                <td class="center">${op.seqNo}</td>
+                <td>${escapeHtml(op.name)}${op.isMandatory === false ? ' <span class="muted">(необяз.)</span>' : ''}</td>
+                <td class="center nowrap">${op.status === 'not_required' ? '—' : `${time(op.plannedStart)}–${time(op.plannedEnd)}`}</td>
+                <td class="center nowrap">${escapeHtml(factText(op))}</td>
+                <td class="${operationClass(op, now)}">${mark(op, byCode, byId)}</td>`;
+            if (row.innerHTML !== content) {
+                row.innerHTML = content;
+            }
+            const current = rows.children[index];
+            if (current !== row) {
+                rows.insertBefore(row, current || null);
+            }
+        });
+
+        for (const [key, row] of rowCache) {
+            if (!present.has(key)) {
+                row.remove();
+                rowCache.delete(key);
+            }
+        }
+        performance.mark('checklist-render:end');
+        performance.measure('checklist-render', 'checklist-render:start', 'checklist-render:end');
+    }
+
     async function load(background) {
+        const sequence = ++loadSequence;
         try {
             const t = await api.get(`/turnarounds/${id}`, {}, { background });
+            if (sequence !== loadSequence) return;
             turnaround = t;
             document.getElementById('title').textContent =
                 `${t.airline} ${t.arrNumber} ${t.arrFrom} → SVO / ${t.airline} ${t.depNumber} SVO → ${t.depTo}`;
@@ -160,29 +237,27 @@
             document.getElementById('summary').textContent =
                 `${TURNAROUND_STATUS[t.status]} · постановка ${time(t.onBlockAt) || '—'} · вылет по плану ${time(t.std)} · выполнено ${t.mandatoryDone} из ${t.mandatoryTotal}`;
             syncTurnaroundButtons(t);
-
-            const byCode = Object.fromEntries(t.operations.map((o) => [o.operationCode, o]));
-            const byId = Object.fromEntries(t.operations.map((o) => [o.id, o]));
-            const now = localIso();
-            document.getElementById('rows').innerHTML = t.operations.map((op) => `
-                <tr data-op-id="${op.id}">
-                    <td class="center">${op.seqNo}</td>
-                    <td>${escapeHtml(op.name)}${op.isMandatory === false ? ' <span class="muted">(необяз.)</span>' : ''}</td>
-                    <td class="center nowrap">${op.status === 'not_required' ? '—' : `${time(op.plannedStart)}–${time(op.plannedEnd)}`}</td>
-                    <td class="center nowrap">${escapeHtml(factText(op))}</td>
-                    <td class="${operationClass(op, now)}">${mark(op, byCode, byId)}</td>
-                </tr>`).join('');
+            renderRows(t);
         } catch (e) {
-            showError(page, e);
+            if (sequence === loadSequence) showError(page, e);
         }
+    }
+
+    function setOperationPending(operationId, pending) {
+        const key = String(operationId);
+        if (pending) pendingOperations.add(key);
+        else pendingOperations.delete(key);
+        const row = rowCache.get(key);
+        row?.querySelectorAll('button[data-action]').forEach((button) => { button.disabled = pending; });
     }
 
     bindActionClicks(page, async (action, btn) => {
         const opRow = btn.closest('[data-op-id]');
-        btn.disabled = true;
-        try {
-            if (opRow && OPERATION_ACTIONS[action]) {
-                const opId = Number(opRow.dataset.opId);
+        if (opRow && OPERATION_ACTIONS[action]) {
+            const opId = Number(opRow.dataset.opId);
+            if (pendingOperations.has(String(opId))) return;
+            setOperationPending(opId, true);
+            try {
                 const op = turnaround?.operations?.find((o) => o.id === opId) || {};
                 await runOperationAction({
                     operationId: opId,
@@ -194,23 +269,26 @@
                     delayCodes,
                     onDone: () => load(false),
                 });
-            } else {
-                await runTurnaroundAction({
-                    turnaroundId: Number(id),
-                    action,
-                    confirmText: confirmContext(),
-                    touch: true,
-                    errorContainer: page,
-                    onDone: () => load(false),
-                });
+            } finally {
+                setOperationPending(opId, false);
             }
-        } catch {
+            return;
+        }
+        if (turnaroundActionPending) return;
+        turnaroundActionPending = true;
+        if (turnaround) syncTurnaroundButtons(turnaround);
+        try {
+            await runTurnaroundAction({
+                turnaroundId: Number(id),
+                action,
+                confirmText: confirmContext(),
+                touch: true,
+                errorContainer: page,
+                onDone: () => load(false),
+            });
         } finally {
-            if (turnaround) {
-                syncTurnaroundButtons(turnaround);
-            } else {
-                btn.disabled = false;
-            }
+            turnaroundActionPending = false;
+            if (turnaround) syncTurnaroundButtons(turnaround);
         }
     });
 

@@ -24,14 +24,15 @@ public enum OperationAction {
         return code;
     }
 
+    /**
+     * operations.execute даёт право только на операции своего оборота.
+     * Код задержки выбирает техник при завершении или супервайзер позже (ФТ-35).
+     */
     public boolean permitted(CurrentUser user, String technicianLogin) {
-        if (user.can("operations.manage") && this == DELAY_CODE) {
-            return true;
+        boolean ownExecute = user.can("operations.execute") && user.login().equals(technicianLogin);
+        if (this == DELAY_CODE) {
+            return user.can("operations.manage") || ownExecute;
         }
-        boolean execution = permission.equals("operations.execute") || this == DELAY_CODE;
-        if (execution) {
-            return user.can("operations.execute") && user.login().equals(technicianLogin);
-        }
-        return user.can(permission);
+        return permission.equals("operations.execute") ? ownExecute : user.can(permission);
     }
 }

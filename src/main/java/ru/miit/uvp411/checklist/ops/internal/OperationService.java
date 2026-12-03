@@ -40,9 +40,13 @@ public class OperationService {
         if (!action.permitted(user, context.turnaround().technicianLogin())) {
             throw ApiException.forbidden();
         }
-        if (!"in_service".equals(context.turnaround().status())) {
+        boolean delayCodeAfterReady = action == OperationAction.DELAY_CODE
+                && "ready".equals(context.turnaround().status());
+        if (!"in_service".equals(context.turnaround().status()) && !delayCodeAfterReady) {
             throw new ApiException(HttpStatus.CONFLICT, OpsErrors.TURNAROUND_NOT_IN_SERVICE,
-                    "Оборот должен находиться в статусе «Обслуживание»");
+                    action == OperationAction.DELAY_CODE
+                            ? "Код задержки можно изменить во время обслуживания или после подтверждения готовности"
+                            : "Оборот должен находиться в статусе «Обслуживание»");
         }
         OperationActionHandler handler = handlers.get(action);
         if (handler == null) {

@@ -17,7 +17,8 @@ public record OperationContext(Operation operation, Turnaround turnaround, List<
                             Integer executorId, Integer delayCodeId, String comment) {
     }
 
-    public record Turnaround(long id, String status, int technicianId, String technicianLogin) {
+    public record Turnaround(long id, String status, int technicianId, String technicianLogin,
+                             LocalDateTime onBlockAt) {
     }
 
     public record Predecessor(long id, String operationCode, String name, String status) {
