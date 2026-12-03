@@ -53,10 +53,15 @@ class OperationTransitionsTest {
         assertThat(actions("in_progress", true, false, "in_service", "tech07", TECHNICIAN, Set.of(OperationAction.START)))
                 .isEmpty();
         assertThat(actions("not_started", false, false, "in_service", "tech07", SUPERVISOR, ALL))
-                .containsExactly("not_required");
-        assertThat(actions("not_started", true, false, "in_service", "tech07", SUPERVISOR, ALL)).isEmpty();
-        assertThat(actions("problem", true, false, "in_service", "tech07", SUPERVISOR, ALL)).containsExactly("resolve");
-        assertThat(actions("done", true, false, "in_service", "tech07", SUPERVISOR, ALL)).containsExactly("revert");
+                .containsExactly("not_required", "delay_code");
+        assertThat(actions("not_started", true, false, "in_service", "tech07", SUPERVISOR, ALL))
+                .containsExactly("delay_code");
+        assertThat(actions("problem", true, false, "in_service", "tech07", SUPERVISOR, ALL))
+                .containsExactly("resolve", "delay_code");
+        assertThat(actions("done", true, false, "in_service", "tech07", SUPERVISOR, ALL))
+                .containsExactly("revert", "delay_code");
+        assertThat(actions("done", true, false, "ready", "tech07", SUPERVISOR, ALL))
+                .containsExactly("delay_code");
     }
 
     private static List<String> actions(String status, boolean mandatory, boolean blocked, String turnaroundStatus,

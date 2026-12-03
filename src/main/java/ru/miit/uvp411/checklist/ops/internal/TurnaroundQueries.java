@@ -178,7 +178,8 @@ public class TurnaroundQueries {
         String summarySql = """
                 select count(*) as total,
                        count(*) filter (where p.problems > 0) as problems,
-                       count(*) filter (where exists (select 1 from ops.operation_exec delayed
+                       count(*) filter (where t.status not in ('closed', 'cancelled')
+                           and exists (select 1 from ops.operation_exec delayed
                            where delayed.turnaround_id = t.id and delayed.status <> 'not_required' and
                 """ + OPERATION_LAG.replace("e.", "delayed.") + """
                            > 0)) as delayed
@@ -314,6 +315,11 @@ public class TurnaroundQueries {
     /** Подтверждение готовности: in_service -> ready, время готовности ставит сервер. */
     void markReady(long turnaroundId) {
         jdbc.sql("update ops.turnaround set status = 'ready', ready_at = localtimestamp where id = :id and status = 'in_service'")
+                .param("id", turnaroundId).update();
+    }
+
+    void markOffBlock(long turnaroundId) {
+        jdbc.sql("update ops.turnaround set status = 'closed', off_block_at = localtimestamp where id = :id and status = 'ready'")
                 .param("id", turnaroundId).update();
     }
 

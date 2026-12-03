@@ -39,10 +39,13 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
                         where action_type = 'on_block' and turnaround_id = :id
                         """)
                 .param("id", turnaroundId).query(Integer.class).single()).isEqualTo(1);
-        org.assertj.core.api.Assertions.assertThat(jdbc.sql("""
+        LocalDateTime onBlockAt = jdbc.sql("select on_block_at from ops.turnaround where id = :id")
+                .param("id", turnaroundId).query(LocalDateTime.class).single();
+        LocalDateTime shiftedStart = jdbc.sql("""
                         select planned_start from ops.operation_exec where turnaround_id = :id
                         """)
-                .param("id", turnaroundId).query(LocalDateTime.class).single()).isBefore(sta.plusMinutes(5));
+                .param("id", turnaroundId).query(LocalDateTime.class).single();
+        org.assertj.core.api.Assertions.assertThat(shiftedStart).isEqualTo(onBlockAt.plusMinutes(5));
     }
 
     @Test
@@ -121,7 +124,7 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("ready")))
                 .andExpect(jsonPath("$.readyAt").isNotEmpty())
-                .andExpect(jsonPath("$.allowedActions.length()", is(0)));
+                .andExpect(jsonPath("$.allowedActions", hasItem("off_block")));
     }
 
     @Test
@@ -141,6 +144,52 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code", is("MANDATORY_NOT_DONE")));
+    }
+
+    @Test
+    void assignedTechnicianCanSendReadyAircraftOffBlock() throws Exception {
+        LocalDateTime sta = LocalDateTime.now().minusHours(2).withSecond(0).withNano(0);
+        long turnaroundId = data.turnaround("RA-73725", "ready", sta, sta.plusHours(2),
+                sta, sta.plusMinutes(30), null);
+
+        mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allowedActions", hasItem("off_block")));
+
+        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech12").header("X-Dev-Roles", "technician")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"closed\"}"))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"closed\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("closed")))
+                .andExpect(jsonPath("$.offBlockAt").isNotEmpty());
+
+        org.assertj.core.api.Assertions.assertThat(jdbc.sql("""
+                        select count(*) from log.action_log
+                        where action_type = 'off_block' and turnaround_id = :id
+                        """)
+                .param("id", turnaroundId).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void delayedSummaryExcludesClosedTurnarounds() throws Exception {
+        LocalDateTime sta = LocalDate.now().plusDays(20).atTime(9, 0);
+        long turnaroundId = data.turnaround("RA-73725", "closed", sta, sta.plusHours(2),
+                sta, sta.plusMinutes(30), sta.plusHours(2));
+        data.operation(turnaroundId, "DEBOARD", "done",
+                sta.plusMinutes(5), sta.plusMinutes(15), sta.plusMinutes(25), null);
+        String standCode = assignNumericStand(turnaroundId);
+
+        mvc.perform(get("/api/v1/turnarounds")
+                        .param("date", sta.toLocalDate().toString())
+                        .param("standFrom", standCode)
+                        .param("standTo", standCode))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.delayed", is(0)));
     }
 
     @Test

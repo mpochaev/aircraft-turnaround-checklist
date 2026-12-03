@@ -6,6 +6,55 @@
     <title>Обороты</title>
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/ui.css">
+    <style>
+        #turnaroundTable {
+            table-layout: fixed;
+            width: 100%;
+        }
+
+        #turnaroundTable th,
+        #turnaroundTable td {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        #turnaroundTable th:nth-child(1), #turnaroundTable td:nth-child(1) { width: 88px; }
+        #turnaroundTable th:nth-child(2), #turnaroundTable td:nth-child(2) { width: 112px; }
+        #turnaroundTable th:nth-child(3), #turnaroundTable td:nth-child(3) { width: 86px; }
+        #turnaroundTable th:nth-child(4), #turnaroundTable td:nth-child(4) { width: 38px; }
+        #turnaroundTable th:nth-child(5), #turnaroundTable td:nth-child(5) { width: 76px; }
+        #turnaroundTable th:nth-child(6), #turnaroundTable td:nth-child(6),
+        #turnaroundTable th:nth-child(7), #turnaroundTable td:nth-child(7),
+        #turnaroundTable th:nth-child(8), #turnaroundTable td:nth-child(8) { width: 44px; }
+        #turnaroundTable th.operation-column,
+        #turnaroundTable td.operation-cell { width: 40px; padding-inline: 1px; }
+        #turnaroundTable th.progress-column,
+        #turnaroundTable td.progress-column { width: 64px; }
+        #turnaroundTable th.status-column,
+        #turnaroundTable td.status-column { width: 146px; }
+        #turnaroundTable td.operation-cell { cursor: pointer; }
+
+        .turnaround-actions {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.25rem;
+        }
+
+        .turnaround-actions .btn {
+            padding: 0.2rem 0.35rem;
+            font-size: 0.75rem;
+        }
+
+        .details-list {
+            display: grid;
+            grid-template-columns: max-content minmax(0, 1fr);
+            gap: 0.4rem 1rem;
+        }
+
+        .details-list dt { font-weight: 600; }
+        .details-list dd { margin: 0; overflow-wrap: anywhere; }
+    </style>
 </head>
 <body>
 <header class="app-header"></header>
@@ -39,7 +88,7 @@
         <span class="muted small" id="updated"></span>
     </form>
     <div class="table-wrap">
-        <table class="table compact">
+        <table class="table compact" id="turnaroundTable">
             <thead id="head"></thead>
             <tbody id="rows"></tbody>
         </table>
@@ -59,7 +108,9 @@
     import { startPage, showError, every } from '/js/layout.js';
     import { api } from '/js/api.js';
     import { time, today, localIso, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, escapeHtml } from '/js/format.js';
-    import { refSelect, pager, confirmDialog } from '/js/ui.js';
+    import { refSelect, pager } from '/js/ui.js';
+    import { renderActionButtons, runOperationAction, runTurnaroundAction } from '/js/actions.js';
+    import { operationDialog, technicianDialog } from '/supervisor/dialogs.js';
 
     const me = await startPage({ active: 'turnarounds' });
     const page = document.getElementById('page');
@@ -67,6 +118,7 @@
     const rows = document.getElementById('rows');
     const head = document.getElementById('head');
     const PAGE_SIZE = 50;
+    const canManage = me.permissions.includes('turnarounds.manage');
     const FIELDS = ['dateFrom', 'dateTo', 'status', 'airlineId', 'aircraftTypeId', 'aircraftId',
         'flightNumber', 'standFrom', 'standTo'];
     const storageKey = `supervisor-turnarounds:${me.login}`;
@@ -80,6 +132,8 @@
         selectedOperations: saved?.selectedOperations ?? null,
         requestId: 0,
     };
+    let techniciansPromise;
+    let delayCodesPromise;
 
     function readFilters() {
         try {
@@ -130,8 +184,8 @@
         head.innerHTML = `<tr>
             <th>Оборот</th><th>Маршруты</th><th>Борт / тип</th><th>Ст.</th><th>Техник</th>
             <th>STA</th><th>STD</th><th>Пост.</th>
-            ${columns.map((operation) => `<th title="${escapeHtml(operation.name)}">${escapeHtml(operation.name)}</th>`).join('')}
-            <th>Прогресс</th><th>Статус</th>
+            ${columns.map((operation) => `<th class="operation-column" title="${escapeHtml(`${operation.name} (${operation.code})`)}">${escapeHtml(operation.code)}</th>`).join('')}
+            <th class="progress-column">Прогресс</th><th class="status-column">Статус</th>
         </tr>`;
         return columns;
     }
@@ -171,7 +225,8 @@
 
     function renderOperationCell(operation, turnaround) {
         const css = operation ? operationClass(operation, localIso()) : 'st-not_started';
-        return `<td class="${css} center nowrap" data-tip="${operation ? operationTip(operation, turnaround) : ''}">
+        return `<td class="${css} center nowrap operation-cell" ${operation ? `data-operation-id="${operation.id}"` : ''}
+            data-tip="${operation ? operationTip(operation, turnaround) : ''}">
             ${escapeHtml(operationText(operation))}</td>`;
     }
 
@@ -182,10 +237,17 @@
             turnaround.atRisk && ['planned', 'in_service'].includes(turnaround.status)
                 ? '<br><b>риск задержки</b>' : '',
         ].join('');
-        const action = turnaround.allowedActions?.includes('ready')
-            ? `<br><button class="btn btn-primary" type="button" data-ready="${turnaround.id}">Подтвердить готовность</button>`
+        const actions = turnaround.allowedActions || [];
+        const buttons = renderActionButtons(actions, {
+            primary: 'ready',
+            className: 'btn btn-small',
+            attrs: `data-turnaround-id="${turnaround.id}"`,
+        });
+        const canReplaceTechnician = canManage && !['closed', 'cancelled'].includes(turnaround.status);
+        const replaceButton = canReplaceTechnician
+            ? `<button class="btn btn-small" type="button" data-turnaround-id="${turnaround.id}" data-change-technician>Заменить техника</button>`
             : '';
-        return `${messages}${action}`;
+        return `${messages}<div class="turnaround-actions">${buttons}${replaceButton}</div>`;
     }
 
     function render(data) {
@@ -208,8 +270,8 @@
                 <td class="center">${time(t.depFlight.std)}</td>
                 <td class="center">${time(t.onBlockAt) || '—'}</td>
                 ${columns.map((operation) => renderOperationCell(byCode.get(operation.code), t)).join('')}
-                <td class="center nowrap">${t.progress.done} / ${t.progress.total}</td>
-                <td class="center">${renderStatus(t)}</td>
+                <td class="center nowrap progress-column">${t.progress.done} / ${t.progress.total}</td>
+                <td class="center status-column">${renderStatus(t)}</td>
             </tr>`;
         }).join('') : `<tr><td colspan="${columns.length + 10}" class="center muted">Оборотов нет</td></tr>`;
         pager(document.getElementById('pager'), {
@@ -230,6 +292,93 @@
             const data = await api.get('/turnarounds', params, { background });
             if (requestId !== state.requestId) {
                 return;
+            }
+
+            async function loadTechnicians() {
+                if (!techniciansPromise) {
+                    techniciansPromise = api.get('/users', { role: 'technician', isActive: true, size: 100 })
+                        .then((data) => data.items || data)
+                        .catch((error) => {
+                            techniciansPromise = null;
+                            throw error;
+                        });
+                }
+                return techniciansPromise;
+            }
+
+            async function loadDelayCodes() {
+                if (!delayCodesPromise) {
+                    delayCodesPromise = api.get('/ref/delay-codes', { isActive: 'true', size: 100 })
+                        .then((data) => data.items || [])
+                        .catch((error) => {
+                            delayCodesPromise = null;
+                            throw error;
+                        });
+                }
+                return delayCodesPromise;
+            }
+
+            async function openOperation(turnaround, operationId) {
+                const operation = turnaround.operations.find((item) => String(item.id) === operationId);
+                if (!operation) {
+                    return;
+                }
+                try {
+                    const delayCodes = operation.allowedActions?.includes('delay_code') ? await loadDelayCodes() : [];
+                    const choice = await operationDialog(operation, turnaround, delayCodes);
+                    if (!choice) {
+                        return;
+                    }
+                    if (choice.action === 'delay_code') {
+                        await api.patch(`/operations/${operation.id}`, { delayCodeId: choice.delayCodeId });
+                    } else {
+                        const result = await runOperationAction({
+                            operationId: operation.id,
+                            action: choice.action,
+                            operation,
+                            confirmText: operation.name,
+                            delayCodes,
+                            errorContainer: null,
+                        });
+                        if (!result) {
+                            return;
+                        }
+                    }
+                    await load(false);
+                } catch (error) {
+                    showError(page, error);
+                }
+            }
+
+            async function handleTurnaroundAction(button) {
+                const turnaroundId = Number(button.dataset.turnaroundId);
+                button.disabled = true;
+                try {
+                    if (button.hasAttribute('data-change-technician')) {
+                        const row = state.items.find((item) => item.id === turnaroundId);
+                        const technicians = await loadTechnicians();
+                        const technicianId = await technicianDialog(technicians, row?.technician?.id);
+                        if (technicianId === null) {
+                            return;
+                        }
+                        await api.patch(`/turnarounds/${turnaroundId}`, { technicianId });
+                    } else {
+                        const result = await runTurnaroundAction({
+                            turnaroundId,
+                            action: button.dataset.action,
+                            confirmText: state.items.find((item) => item.id === turnaroundId)?.aircraft?.tailNumber || '',
+                            errorContainer: null,
+                        });
+                        if (!result) {
+                            return;
+                        }
+                    }
+                    await load(false);
+                } catch (error) {
+                    showError(page, error);
+                } finally {
+                    button.disabled = false;
+                }
             }
             const lastPage = Math.max(1, Math.ceil(Number(data.total || 0) / PAGE_SIZE));
             if (state.page > lastPage) {
@@ -300,20 +449,19 @@
     });
 
     rows.addEventListener('click', async (event) => {
-        const button = event.target.closest('button[data-ready]');
-        if (button) {
+        const actionButton = event.target.closest('button[data-turnaround-id][data-action], button[data-change-technician]');
+        if (actionButton) {
             event.stopPropagation();
-            const ok = await confirmDialog({ title: 'Подтвердить готовность ВС?', ok: 'Подтвердить' });
-            if (!ok) {
-                return;
-            }
-            button.disabled = true;
-            try {
-                await api.patch(`/turnarounds/${button.dataset.ready}`, { status: 'ready' });
-                await load(false);
-            } catch (error) {
-                button.disabled = false;
-                showError(page, error);
+            await handleTurnaroundAction(actionButton);
+            return;
+        }
+        const operationCell = event.target.closest('td[data-operation-id]');
+        if (operationCell) {
+            event.stopPropagation();
+            const row = event.target.closest('tr[data-id]');
+            const turnaround = state.items.find((item) => String(item.id) === row?.dataset.id);
+            if (turnaround) {
+                await openOperation(turnaround, operationCell.dataset.operationId);
             }
             return;
         }

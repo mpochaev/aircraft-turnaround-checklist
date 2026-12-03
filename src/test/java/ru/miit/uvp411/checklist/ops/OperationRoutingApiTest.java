@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -349,7 +350,7 @@ class OperationRoutingApiTest extends IntegrationTest {
         Map<String, Object> before = jdbc.sql("select actual_start, actual_end, executor_id from ops.operation_exec where id = :id")
                 .param("id", fixture.operation()).query().singleRow();
         mvc.perform(get("/api/v1/turnarounds/{id}", fixture.turnaround()))
-                .andExpect(jsonPath("$.operations[0].allowedActions", contains("resolve")));
+                .andExpect(jsonPath("$.operations[0].allowedActions", hasItem("resolve")));
         mvc.perform(patch("/api/v1/operations/{id}", fixture.operation())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"in_progress\"}"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.error.code", is("COMMENT_REQUIRED")))

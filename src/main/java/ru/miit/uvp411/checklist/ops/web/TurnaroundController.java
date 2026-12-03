@@ -8,6 +8,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -63,6 +68,11 @@ class TurnaroundController {
      * Это проверка на уровне данных: право на метод есть у всех, а что вернуть, решает сервер.
      */
     @GetMapping
+    @Operation(summary = "Получить список оборотов",
+            description = "Фильтры, постраничная выдача, сводка проблем и задержек; операции содержат allowedActions.")
+    @ApiResponse(responseCode = "200", description = "Страница оборотов")
+    @ApiResponse(responseCode = "400", description = "Некорректные фильтры",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     Map<String, Object> list(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo,
@@ -102,22 +112,48 @@ class TurnaroundController {
 
     @PostMapping
     @PreAuthorize("hasAuthority('turnarounds.create')")
+    @Operation(summary = "Создать оборот",
+            description = "Проверяет рейсы, самолёт, стоянку и техника; сохраняет снимок нормативов и план операций.")
+    @ApiResponse(responseCode = "201", description = "Оборот и созданный план")
+    @ApiResponse(responseCode = "409", description = "Рейс или ресурсы заняты",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     ResponseEntity<Map<String, Object>> create(@Valid @RequestBody TurnaroundRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(turnaroundService.create(request));
     }
 
     @PatchMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('turnarounds.manage', 'turnarounds.service')")
+    @Operation(summary = "Изменить состояние или техника оборота", description = """
+            Поддерживает постановку ВС (in_service), подтверждение готовности (ready),
+            отправление после готовности (closed), отмену запланированного оборота с причиной
+            и замену техника. Разрешённые действия возвращаются в allowedActions.
+            """)
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
+            mediaType = "application/json", schema = @Schema(implementation = TurnaroundPatchRequest.class),
+            examples = {
+                @ExampleObject(name = "Постановка ВС", value = "{\"status\":\"in_service\"}"),
+                @ExampleObject(name = "Готовность", value = "{\"status\":\"ready\"}"),
+                @ExampleObject(name = "Отправление ВС", value = "{\"status\":\"closed\"}"),
+                @ExampleObject(name = "Отмена", value = "{\"status\":\"cancelled\",\"cancelReason\":\"Рейс отменён\"}"),
+                @ExampleObject(name = "Замена техника", value = "{\"technicianId\":12}")
+            }))
+    @ApiResponse(responseCode = "200", description = "Оборот после изменения")
+    @ApiResponse(responseCode = "403", description = "Недостаточно прав",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(responseCode = "409", description = "Недопустимый переход или обязательные операции не выполнены",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
+    @ApiResponse(responseCode = "422", description = "Некорректные поля или причина отмены",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     Map<String, Object> update(@PathVariable long id, @RequestBody TurnaroundPatchRequest request) {
         if (id <= 0) {
             throw ApiException.validation("id", id, "Идентификатор должен быть положительным");
         }
-        if (request != null && "in_service".equals(request.status())) {
+        if (request != null && ("in_service".equals(request.status()) || "closed".equals(request.status()))) {
             if (request.cancelReason() != null || request.technicianId() != null) {
                 throw ApiException.validation("status", request.status(),
-                        "Постановка ВС не может содержать другие изменения");
+                        "Переход статуса не может содержать другие изменения");
             }
-            transitions.update(id, new TurnaroundTransitionRequest("in_service"));
+            transitions.update(id, new TurnaroundTransitionRequest(request.status()));
         } else {
             turnaroundService.update(id, request);
         }
@@ -127,6 +163,10 @@ class TurnaroundController {
     }
 
     @GetMapping("/{id}")
+    @Operation(summary = "Получить оборот с операциями и разрешёнными действиями")
+    @ApiResponse(responseCode = "200", description = "Оборот с планом, фактом, прогрессом и allowedActions")
+    @ApiResponse(responseCode = "404", description = "Оборот не найден",
+            content = @Content(schema = @Schema(implementation = ApiError.class)))
     Map<String, Object> one(@PathVariable long id) {
         CurrentUser user = CurrentUser.get();
         Map<String, Object> t = queries.byId(id).orElseThrow(() -> ApiException.notFound("Оборот"));

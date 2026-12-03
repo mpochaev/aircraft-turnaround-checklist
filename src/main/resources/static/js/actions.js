@@ -34,14 +34,10 @@ export const OPERATION_ACTIONS = {
     not_required: {
         label: 'Не требуется',
         status: 'not_required',
-        needsComment: true,
         confirm: { title: 'Отметить «Не требуется»?', ok: 'Подтвердить' },
-        commentTitle: () => 'Не требуется',
-        commentLabel: 'Комментарий (обязательно)',
-        commentOk: 'Подтвердить',
     },
     revert: {
-        label: 'Исправить',
+        label: 'Исправить отметку',
         needsComment: true,
         confirm: { title: 'Исправить отметку?', ok: 'Исправить' },
         commentTitle: () => 'Исправление отметки',
