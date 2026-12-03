@@ -24,56 +24,66 @@ public class TurnaroundTransitions {
     }
 
     public List<String> allowedActions(Map<String, Object> turnaround, CurrentUser user) {
-        if ("planned".equals(turnaround.get("status")) && user.can("turnarounds.service")) {
+        if ("planned".equals(turnaround.get("status"))
+                && user.can("turnarounds.service")
+                && user.roles().contains("technician")
+                && user.login().equals(turnaround.get("technicianLogin"))) {
             return List.of("in_service");
         }
-        if (user.can("turnarounds.manage")
-                && "in_service".equals(turnaround.get("status"))
+        if ("in_service".equals(turnaround.get("status"))
+                && user.can("turnarounds.service")
+                && user.roles().contains("technician")
+                && user.login().equals(turnaround.get("technicianLogin"))
                 && number(turnaround, "mandatoryTotal") > 0
-                && number(turnaround, "mandatoryDone") == number(turnaround, "mandatoryTotal")) {
+                && number(turnaround, "mandatoryDone") == number(turnaround, "mandatoryTotal")
+                && number(turnaround, "problems") == 0) {
             return List.of("ready");
         }
-        if ("ready".equals(turnaround.get("status")) && user.can("turnarounds.service")
-                && assignedOrSupervisor(turnaround, user)) {
+        if (user.can("turnarounds.manage")
+                && user.roles().contains("supervisor")
+                && "ready".equals(turnaround.get("status"))) {
             return List.of("off_block");
         }
         return List.of();
     }
 
     @Transactional
-    public void completeWhenMandatoryOperationsDone(long id) {
-        Map<String, Object> before = queries.lockForTransition(id)
-                .orElseThrow(() -> new IllegalStateException("Оборот не найден при автоматическом завершении"));
-        if (!"in_service".equals(before.get("status"))
-                || number(before, "mandatoryTotal") == 0
-                || number(before, "mandatoryDone") != number(before, "mandatoryTotal")) {
-            return;
-        }
-
-        queries.markReady(id);
-        audit.turnaround("ready", id, before, Map.of("status", "ready"));
-    }
-
-    @Transactional
     public Map<String, Object> update(long id, TurnaroundTransitionRequest request) {
         boolean onBlock = "in_service".equals(request.status());
+        boolean ready = "ready".equals(request.status());
         boolean offBlock = "closed".equals(request.status());
-        if (!onBlock && !offBlock && !"ready".equals(request.status())) {
+        if (!onBlock && !ready && !offBlock) {
             throw invalidTransition();
         }
 
         CurrentUser user = CurrentUser.get();
-        if ((onBlock || offBlock) ? !user.can("turnarounds.service") : !user.can("turnarounds.manage")) {
+        if (onBlock ? !user.can("turnarounds.service")
+                : ready ? !user.can("turnarounds.service") : !user.can("turnarounds.manage")) {
             throw ApiException.forbidden();
         }
 
         Map<String, Object> before = queries.lockForTransition(id)
                 .orElseThrow(() -> ApiException.notFound("Оборот"));
-        if ((onBlock || offBlock) && !assignedOrSupervisor(before, user)) {
+        if ((onBlock || ready)
+                && (!user.roles().contains("technician")
+                || !user.login().equals(before.get("technicianLogin")))) {
             throw ApiException.forbidden();
         }
-        String actionCode = onBlock ? "in_service" : offBlock ? "off_block" : "ready";
-        if (!allowedActions(before, user).contains(actionCode)) {
+        if (offBlock && !user.roles().contains("supervisor")) {
+            throw ApiException.forbidden();
+        }
+        if (ready && "in_service".equals(before.get("status"))) {
+            if (number(before, "mandatoryTotal") == 0
+                    || number(before, "mandatoryDone") < number(before, "mandatoryTotal")) {
+                throw new ApiException(HttpStatus.CONFLICT, OpsErrors.MANDATORY_NOT_DONE,
+                        "Сначала выполните все обязательные операции");
+            }
+            if (number(before, "problems") > 0) {
+                throw new ApiException(HttpStatus.CONFLICT, OpsErrors.OPEN_PROBLEMS,
+                        "Сначала закройте все открытые проблемы");
+            }
+        }
+        if (!allowedActions(before, user).contains(onBlock ? "in_service" : ready ? "ready" : "off_block")) {
             throw invalidTransition();
         }
 
@@ -84,10 +94,10 @@ public class TurnaroundTransitions {
                 throw translateConstraint(e);
             }
             queries.shiftPlanToActualOnBlock(id);
+        } else if (ready) {
+            queries.markReady(id);
         } else if (offBlock) {
             queries.markOffBlock(id);
-        } else {
-            queries.markReady(id);
         }
         Map<String, Object> turnaround = new LinkedHashMap<>(queries.byId(id)
                 .orElseThrow(() -> new IllegalStateException("Оборот не найден после перехода")));
@@ -100,11 +110,6 @@ public class TurnaroundTransitions {
 
     private static int number(Map<String, Object> values, String key) {
         return ((Number) values.get(key)).intValue();
-    }
-
-    private static boolean assignedOrSupervisor(Map<String, Object> turnaround, CurrentUser user) {
-        return user.roles().contains("supervisor")
-                || user.login().equals(turnaround.get("technicianLogin"));
     }
 
     private static ApiException invalidTransition() {

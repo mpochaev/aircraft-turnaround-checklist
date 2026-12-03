@@ -2,7 +2,6 @@ package ru.miit.uvp411.checklist.ops;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
@@ -11,7 +10,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -228,8 +226,11 @@ class OperationRoutingApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.operation.actualEnd").isNotEmpty())
                 .andExpect(jsonPath("$.operation.executor.id", is(data.userId("tech07"))))
                 .andExpect(jsonPath("$.turnaround.progress.done", is(1)))
-                .andExpect(jsonPath("$.turnaround.status", is("ready")));
+                .andExpect(jsonPath("$.turnaround.status", is("in_service")));
         assertThat(logActions(fixture.operation())).containsExactly("op_finish");
+        assertThat(turnaroundLogActions(fixture.turnaround())).isEmpty();
+        mvc.perform(technicianTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("ready")));
         assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
     }
 
@@ -248,14 +249,16 @@ class OperationRoutingApiTest extends IntegrationTest {
 
         mvc.perform(technicianPatch(secondOperation, "{\"status\":\"done\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.turnaround.status", is("ready")))
+                .andExpect(jsonPath("$.turnaround.status", is("in_service")))
                 .andExpect(jsonPath("$.turnaround.progress.done", is(2)))
                 .andExpect(jsonPath("$.turnaround.progress.total", is(2)));
+        mvc.perform(technicianTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("ready")));
         assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
     }
 
     @Test
-    void turnaroundBecomesReadyWhenLastMandatoryOperationsFinishConcurrently() throws Exception {
+    void concurrentFinishesLeaveReadinessForAssignedTechnicianToConfirm() throws Exception {
         Fixture fixture = operation("in_service", "in_progress");
         LocalDateTime now = LocalDateTime.now().withNano(0);
         long secondOperation = data.operation(fixture.turnaround(), "CLEAN", "in_progress",
@@ -263,32 +266,19 @@ class OperationRoutingApiTest extends IntegrationTest {
         String finishBody = "{\"status\":\"done\"}";
 
         try (var workers = Executors.newFixedThreadPool(2)) {
-            var responses = transaction.execute(result -> {
-                // Обе отметки доходят до пересчёта готовности до снятия блокировки оборота.
-                jdbc.sql("select id from ops.turnaround where id = :id for no key update")
-                        .param("id", fixture.turnaround()).query(Long.class).single();
-                int lockHolder = jdbc.sql("select pg_backend_pid()").query(Integer.class).single();
-                var first = workers.submit(() -> mvc.perform(technicianPatch(fixture.operation(), finishBody)));
-                var second = workers.submit(() -> mvc.perform(technicianPatch(secondOperation, finishBody)));
-                await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.sql("""
-                        with recursive waiting(pid) as (
-                            select :lockHolder
-                            union
-                            select a.pid from pg_stat_activity a
-                                join waiting w on w.pid = any(pg_blocking_pids(a.pid))
-                        )
-                        select count(*) = 3 from waiting
-                        """).param("lockHolder", lockHolder).query(Boolean.class).single());
-                return List.of(first, second);
-            });
-            for (var response : responses) {
-                response.get(8, TimeUnit.SECONDS).andExpect(status().isOk());
-            }
+            var first = workers.submit(() -> mvc.perform(technicianPatch(fixture.operation(), finishBody)));
+            var second = workers.submit(() -> mvc.perform(technicianPatch(secondOperation, finishBody)));
+            first.get(8, TimeUnit.SECONDS).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.turnaround.status", is("in_service")));
+            second.get(8, TimeUnit.SECONDS).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.turnaround.status", is("in_service")));
         }
 
         mvc.perform(get("/api/v1/turnarounds/{id}", fixture.turnaround()))
-                .andExpect(jsonPath("$.status", is("ready")))
+                .andExpect(jsonPath("$.status", is("in_service")))
                 .andExpect(jsonPath("$.mandatoryDone", is(2)));
+        mvc.perform(technicianTurnaroundPatch(fixture.turnaround(), "{\"status\":\"ready\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("ready")));
         assertThat(turnaroundLogActions(fixture.turnaround())).containsExactly("ready");
     }
 
@@ -408,6 +398,94 @@ class OperationRoutingApiTest extends IntegrationTest {
     }
 
     @Test
+    void revertDoneRequiresCommentClearsFactsAndRecalculatesDependents() throws Exception {
+        Fixture fixture = operation("in_service", "done");
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        long board = data.operation(fixture.turnaround(), "BOARD", "not_started",
+                now, now.plusMinutes(30), null, null);
+        jdbc.sql("insert into ops.exec_dependency (exec_id, prev_exec_id) values (:id, :prev)")
+                .param("id", board).param("prev", fixture.operation()).update();
+        int delayCodeId = jdbc.sql("select id from ref.delay_code where code = '36'").query(Integer.class).single();
+        jdbc.sql("update ops.operation_exec set delay_code_id = :delayCodeId where id = :id")
+                .param("delayCodeId", delayCodeId).param("id", fixture.operation()).update();
+        LocalDateTime actualStart = jdbc.sql("select actual_start from ops.operation_exec where id = :id")
+                .param("id", fixture.operation()).query(LocalDateTime.class).single();
+
+        mvc.perform(supervisorPatch(fixture.operation(), "{\"status\":\"in_progress\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code", is("COMMENT_REQUIRED")));
+        assertThat(operationStatus(fixture.operation())).isEqualTo("done");
+        assertThat(logCount(fixture.operation())).isZero();
+
+        mvc.perform(supervisorPatch(fixture.operation(),
+                        "{\"status\":\"in_progress\",\"comment\":\"Исправлена отметка\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operation.status", is("in_progress")))
+                .andExpect(jsonPath("$.operation.actualStart").isNotEmpty())
+                .andExpect(jsonPath("$.operation.actualEnd").isEmpty())
+                .andExpect(jsonPath("$.operation.delayCode").isEmpty());
+
+        Map<String, Object> operation = jdbc.sql("""
+                        select status, actual_end, delay_code_id, comment
+                        from ops.operation_exec where id = :id
+                        """).param("id", fixture.operation()).query().singleRow();
+        assertThat(operation).containsEntry("status", "in_progress")
+                .containsEntry("actual_end", null)
+                .containsEntry("delay_code_id", null)
+                .containsEntry("comment", "Исправлена отметка");
+        assertThat(jdbc.sql("select actual_start from ops.operation_exec where id = :id")
+                .param("id", fixture.operation()).query(LocalDateTime.class).single()).isEqualTo(actualStart);
+
+        LocalDateTime onBlockAt = jdbc.sql("select on_block_at from ops.turnaround where id = :id")
+                .param("id", fixture.turnaround()).query(LocalDateTime.class).single();
+        int fuelDuration = jdbc.sql("select duration_min from ops.operation_exec where id = :id")
+                .param("id", fixture.operation()).query(Integer.class).single();
+        int boardDuration = jdbc.sql("select duration_min from ops.operation_exec where id = :id")
+                .param("id", board).query(Integer.class).single();
+        LocalDateTime expectedStart = onBlockAt.plusMinutes(fuelDuration);
+        assertThat(jdbc.sql("select planned_start from ops.operation_exec where id = :id")
+                .param("id", board).query(LocalDateTime.class).single()).isEqualTo(expectedStart);
+        assertThat(jdbc.sql("select planned_end from ops.operation_exec where id = :id")
+                .param("id", board).query(LocalDateTime.class).single())
+                .isEqualTo(expectedStart.plusMinutes(boardDuration));
+        assertThat(logActions(fixture.operation())).containsExactly("op_revert");
+    }
+
+    @Test
+    void revertInProgressToNotStartedClearsStartAndExecutor() throws Exception {
+        Fixture fixture = operation("in_service", "in_progress");
+        int technicianId = data.userId("tech07");
+        jdbc.sql("update ops.operation_exec set executor_id = :executorId where id = :id")
+                .param("executorId", technicianId).param("id", fixture.operation()).update();
+
+        mvc.perform(supervisorPatch(fixture.operation(),
+                        "{\"status\":\"not_started\",\"comment\":\"Сброшен ошибочный запуск\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operation.status", is("not_started")))
+                .andExpect(jsonPath("$.operation.actualStart").isEmpty())
+                .andExpect(jsonPath("$.operation.executor").isEmpty());
+
+        Map<String, Object> operation = jdbc.sql("""
+                        select status, actual_start, actual_end, executor_id
+                        from ops.operation_exec where id = :id
+                        """).param("id", fixture.operation()).query().singleRow();
+        assertThat(operation).containsEntry("status", "not_started")
+                .containsEntry("actual_start", null).containsEntry("actual_end", null).containsEntry("executor_id", null);
+        assertThat(logActions(fixture.operation())).containsExactly("op_revert");
+    }
+
+    @Test
+    void revertIsRejectedAfterTurnaroundReadiness() throws Exception {
+        Fixture fixture = operation("ready", "done");
+        mvc.perform(supervisorPatch(fixture.operation(),
+                        "{\"status\":\"in_progress\",\"comment\":\"Исправление после готовности\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("TURNAROUND_NOT_IN_SERVICE")));
+        assertThat(operationStatus(fixture.operation())).isEqualTo("done");
+        assertThat(logCount(fixture.operation())).isZero();
+    }
+
+    @Test
     void resolvingProblemRollsBackWhenJournalInsertFails() throws Exception {
         Fixture fixture = operation("in_service", "problem");
         Map<String, Object> before = jdbc.sql("select status, comment from ops.operation_exec where id = :id")
@@ -452,7 +530,8 @@ class OperationRoutingApiTest extends IntegrationTest {
                 "planned".equals(turnaroundStatus) || "cancelled".equals(turnaroundStatus) ? null : now.minusMinutes(25),
                 "ready".equals(turnaroundStatus) || "closed".equals(turnaroundStatus) ? now.minusMinutes(5) : null,
                 "closed".equals(turnaroundStatus) ? now : null);
-        long operation = data.operation(turnaround, "FUEL", operationStatus, now.minusMinutes(5), now.plusMinutes(15), null, null);
+        long operation = data.operation(turnaround, "FUEL", operationStatus, now.minusMinutes(5), now.plusMinutes(15),
+                "done".equals(operationStatus) ? now : null, null);
         return new Fixture(turnaround, operation);
     }
 
@@ -477,6 +556,18 @@ class OperationRoutingApiTest extends IntegrationTest {
 
     private static MockHttpServletRequestBuilder technicianPatch(long id, String body) {
         return patch("/api/v1/operations/{id}", id)
+                .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private static MockHttpServletRequestBuilder supervisorPatch(long id, String body) {
+        return patch("/api/v1/operations/{id}", id)
+                .header("X-Dev-User", "sup01").header("X-Dev-Roles", "supervisor")
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    private static MockHttpServletRequestBuilder technicianTurnaroundPatch(long id, String body) {
+        return patch("/api/v1/turnarounds/{id}", id)
                 .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                 .contentType(MediaType.APPLICATION_JSON).content(body);
     }

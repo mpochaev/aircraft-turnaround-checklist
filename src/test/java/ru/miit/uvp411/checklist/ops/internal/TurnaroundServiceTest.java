@@ -38,6 +38,7 @@ class TurnaroundServiceTest extends IntegrationTest {
                 .when(auditLog).record(any(AuditLog.Entry.class));
 
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"in_service\"}"))
                 .andExpect(status().isInternalServerError());
 

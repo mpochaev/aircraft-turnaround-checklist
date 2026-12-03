@@ -31,6 +31,8 @@
         <tbody id="rows"></tbody>
     </table>
     <div class="cl-foot">
+        <button type="button" class="btn btn-wide" id="ready" data-action="ready" disabled>Подтвердить готовность</button>
+        <span class="muted" id="readyHint">доступно назначенному технику после выполнения обязательных операций и закрытия проблем</span>
         <button type="button" class="btn btn-wide" id="offBlock" data-action="off_block" disabled>Отправление ВС</button>
         <span class="muted" id="offHint">станет доступна после подтверждения готовности</span>
     </div>
@@ -140,13 +142,18 @@
 
     function syncTurnaroundButtons(t) {
         const onBlock = document.getElementById('onBlock');
+        const ready = document.getElementById('ready');
         const offBlock = document.getElementById('offBlock');
         const canOn = actionAllowed(t, ['on_block', 'in_service']);
+        const canReady = actionAllowed(t, ['ready']);
         const canOff = actionAllowed(t, ['off_block', 'closed']);
         onBlock.disabled = !canOn;
+        ready.disabled = !canReady;
         offBlock.disabled = !canOff;
         onBlock.title = canOn ? '' : 'Доступна в статусе «Запланирован»';
+        ready.title = canReady ? '' : 'Только назначенный техник после выполнения обязательных операций и закрытия проблем';
         offBlock.title = canOff ? '' : 'Доступна после подтверждения готовности';
+        document.getElementById('readyHint').style.display = canReady ? 'none' : '';
         document.getElementById('offHint').style.display = canOff ? 'none' : '';
     }
 

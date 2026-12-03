@@ -69,7 +69,13 @@ class TurnaroundController {
      */
     @GetMapping
     @Operation(summary = "Получить список оборотов",
-            description = "Фильтры, постраничная выдача, сводка проблем и задержек; операции содержат allowedActions.")
+            description = """
+                    Возвращает обороты, доступные текущему пользователю: супервайзер видит все, техник — назначенные ему.
+                    Фильтры: дата или диапазон до 92 дней, статусы, авиакомпания, борт, тип ВС, номер рейса, диапазон стоянок
+                    и только обороты с проблемами или фактическим отставанием. Список постраничный (page от 1, size 1–100,
+                    по умолчанию 1 и 50). Ответ содержит total, summary (problems и delayed; закрытые и отменённые
+                    не включаются в delayed), операции и разрешённые для текущего пользователя allowedActions.
+                    """)
     @ApiResponse(responseCode = "200", description = "Страница оборотов")
     @ApiResponse(responseCode = "400", description = "Некорректные фильтры",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
@@ -124,9 +130,10 @@ class TurnaroundController {
     @PatchMapping("/{id}")
     @PreAuthorize("hasAnyAuthority('turnarounds.manage', 'turnarounds.service')")
     @Operation(summary = "Изменить состояние или техника оборота", description = """
-            Поддерживает постановку ВС (in_service), подтверждение готовности (ready),
-            отправление после готовности (closed), отмену запланированного оборота с причиной
-            и замену техника. Разрешённые действия возвращаются в allowedActions.
+            Поддерживает постановку ВС (in_service) назначенным техником, подтверждение готовности (ready)
+            назначенным техником только после выполнения всех обязательных операций и при отсутствии проблем,
+            отправление после подтверждения готовности (closed) супервайзером, отмену запланированного оборота
+            с причиной и замену техника. Разрешённые действия возвращаются в allowedActions.
             """)
     @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true, content = @Content(
             mediaType = "application/json", schema = @Schema(implementation = TurnaroundPatchRequest.class),
@@ -140,7 +147,7 @@ class TurnaroundController {
     @ApiResponse(responseCode = "200", description = "Оборот после изменения")
     @ApiResponse(responseCode = "403", description = "Недостаточно прав",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
-    @ApiResponse(responseCode = "409", description = "Недопустимый переход или обязательные операции не выполнены",
+    @ApiResponse(responseCode = "409", description = "Недопустимый переход, обязательные операции не выполнены (MANDATORY_NOT_DONE) или остались проблемы (OPEN_PROBLEMS)",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @ApiResponse(responseCode = "422", description = "Некорректные поля или причина отмены",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
@@ -148,7 +155,8 @@ class TurnaroundController {
         if (id <= 0) {
             throw ApiException.validation("id", id, "Идентификатор должен быть положительным");
         }
-        if (request != null && ("in_service".equals(request.status()) || "closed".equals(request.status()))) {
+        if (request != null && ("in_service".equals(request.status())
+                || "ready".equals(request.status()) || "closed".equals(request.status()))) {
             if (request.cancelReason() != null || request.technicianId() != null) {
                 throw ApiException.validation("status", request.status(),
                         "Переход статуса не может содержать другие изменения");
@@ -185,7 +193,7 @@ class TurnaroundController {
     private Map<String, Object> withOperationActions(Map<String, Object> source, CurrentUser user) {
         Map<String, Object> row = new LinkedHashMap<>(source);
         String status = (String) row.get("status");
-        String technicianLogin = (String) row.remove("technicianLogin");
+        String technicianLogin = (String) row.get("technicianLogin");
         Object rawOperations = row.get("operations");
         if (!(rawOperations instanceof List<?> operations)) {
             throw new IllegalStateException("Запрос оборота вернул operations не в виде списка");
@@ -210,6 +218,7 @@ class TurnaroundController {
             total = number(progress.get("total"));
         }
         row.put("allowedActions", turnaroundAllowedActions(row, user));
+        row.remove("technicianLogin");
         return row;
     }
 
@@ -221,7 +230,7 @@ class TurnaroundController {
             total = number(progress.get("total"));
         }
         List<String> actions = new ArrayList<>(TurnaroundService.allowedActions(
-                (String) turnaround.get("status"), done, total, user));
+                (String) turnaround.get("status"), user));
         Map<String, Object> transitionView = new LinkedHashMap<>(turnaround);
         transitionView.put("mandatoryDone", done);
         transitionView.put("mandatoryTotal", total);
