@@ -1,4 +1,4 @@
-import { escapeHtml, time } from '../js/format.js';
+import { escapeHtml, time, OPERATION_STATUS } from '../js/format.js';
 import { renderActionButtons } from '../js/actions.js';
 
 function showDialog(dialog) {
@@ -35,7 +35,7 @@ export function operationDialog(operation, turnaround, delayCodes = []) {
     dialog.innerHTML = `
         <h2>${escapeHtml(operation.name || operation.operationCode)}</h2>
         <dl class="details-list">
-            <dt>Статус</dt><dd>${escapeHtml(operation.status)}</dd>
+            <dt>Статус</dt><dd>${escapeHtml(OPERATION_STATUS[operation.status] || operation.status)}</dd>
             <dt>План</dt><dd>${escapeHtml(time(operation.plannedStart) || '—')} – ${escapeHtml(time(operation.plannedEnd) || '—')}</dd>
             <dt>Начало</dt><dd>${escapeHtml(time(operation.actualStart) || '—')}</dd>
             <dt>Завершение</dt><dd>${escapeHtml(time(operation.actualEnd) || '—')}</dd>
