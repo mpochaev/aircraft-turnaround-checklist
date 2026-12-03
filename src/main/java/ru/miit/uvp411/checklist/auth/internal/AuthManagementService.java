@@ -386,9 +386,15 @@ public class AuthManagementService {
                     .param("reason", reason.isBlank() ? null : reason).query(Long.class).single();
             audit.record(new AuditLog.Entry("request_created", "change_request", id, null, null,
                     Map.of("kind", kind, "reason", reason)));
-            return Map.of("id", id, "status", "pending", "message", "Заявка отправлена супервайзеру");
+            return jdbc.sql("""
+                    select cr.id, cr.kind, cr.status, cr.new_data, cr.reason, cr.created_at, cr.review_comment,
+                           u.id user_id, u.login, u.last_name, u.first_name, u.middle_name
+                    from auth.change_request cr join auth.app_user u on u.id=cr.user_id
+                    where cr.id=:id
+                    """).param("id", id)
+                    .query((rs, n) -> requestView(rs, mapper)).single();
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw conflict("REQUEST_EXISTS", "У вас уже есть открытая заявка такого вида");
+            throw conflict("REQUEST_ALREADY_PENDING", "У вас уже есть открытая заявка такого вида");
         } catch (tools.jackson.core.JacksonException e) {
             throw new IllegalStateException(e);
         }

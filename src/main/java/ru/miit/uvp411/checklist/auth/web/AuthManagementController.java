@@ -58,7 +58,7 @@ class AuthManagementController {
     }
 
     @PostMapping("/me/requests")
-    @ResponseStatus(HttpStatus.ACCEPTED)
+    @ResponseStatus(HttpStatus.CREATED)
     Map<String,Object> personalRequest(@RequestBody AuthManagementService.PersonalRequest body) {
         return service.createPersonalRequest(CurrentUser.get().login(),body);
     }

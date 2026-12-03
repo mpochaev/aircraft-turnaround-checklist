@@ -12,6 +12,10 @@ spring:
     password: ${DB_PASSWORD:checklist}
   flyway:
     locations: classpath:db/migration
+    # Миграция 202611111200 переименована в 202611271200 без изменения SQL.
+    # Специальная стратегия проверяет, что это единственная отсутствующая версия.
+    ignore-migration-patterns:
+      - versioned:missing
   security:
     oauth2:
       resourceserver:
