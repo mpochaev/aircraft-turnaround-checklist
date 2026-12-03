@@ -19,13 +19,13 @@ class FinishHandler implements OperationActionHandler {
     private final OperationQueries queries;
     private final RefApi ref;
     private final OpsAudit audit;
-    private final TurnaroundTransitions turnaroundTransitions;
+    private final TurnaroundQueries turnarounds;
 
-    FinishHandler(OperationQueries queries, RefApi ref, OpsAudit audit, TurnaroundTransitions turnaroundTransitions) {
+    FinishHandler(OperationQueries queries, RefApi ref, OpsAudit audit, TurnaroundQueries turnarounds) {
         this.queries = queries;
         this.ref = ref;
         this.audit = audit;
-        this.turnaroundTransitions = turnaroundTransitions;
+        this.turnarounds = turnarounds;
     }
 
     @Override
@@ -54,9 +54,28 @@ class FinishHandler implements OperationActionHandler {
                 values(operation.status(), operation.actualEnd(), operation.executorId(), operation.delayCodeId()),
                 values("done", actualEnd, executorId, delayCodeId));
         if (!Objects.equals(operation.delayCodeId(), delayCodeId)) {
-            audit.operationDelayCode(context, delayCodeId);
+            Map<String, Object> before = new LinkedHashMap<>();
+            before.put("delayCodeId", operation.delayCodeId());
+            audit.operation("delay_code", operation.id(), context.turnaround().id(),
+                    before, Map.of("delayCodeId", delayCodeId));
         }
-        turnaroundTransitions.completeWhenMandatoryOperationsDone(context.turnaround().id());
+        completeTurnaroundWhenMandatoryDone(context.turnaround().id());
+    }
+
+    /**
+     * После последней обязательной операции оборот сам переходит in_service -> ready,
+     * событие «ready» пишется в журнал в той же транзакции. Ручное подтверждение супервайзером остаётся.
+     */
+    private void completeTurnaroundWhenMandatoryDone(long turnaroundId) {
+        Map<String, Object> turnaround = turnarounds.lockForTransition(turnaroundId)
+                .orElseThrow(() -> new IllegalStateException("Оборот не найден при автоматическом переходе в ready"));
+        if (!"in_service".equals(turnaround.get("status"))
+                || !turnarounds.allMandatoryOperationsDone(turnaroundId)) {
+            return;
+        }
+        turnarounds.markReady(turnaroundId);
+        audit.turnaround("ready", turnaroundId, Map.of("status", turnaround.get("status")),
+                Map.of("status", "ready"));
     }
 
     private static Map<String, Object> values(String status, LocalDateTime actualEnd, Integer executorId,

@@ -3,6 +3,9 @@
 spring:
   application:
     name: turnaround-checklist
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:checklist}
     username: ${DB_USER:checklist}
@@ -27,9 +30,19 @@ app:
       url: ${KEYCLOAK_PUBLIC_URL:http://localhost:8180}
       realm: checklist
       client-id: checklist-web
+      admin-username: ${KEYCLOAK_ADMIN_USERNAME:admin}
+      admin-password: ${KEYCLOAK_ADMIN_PASSWORD:admin}
     dev:
       user: sup01
       roles: [supervisor]
+  # События входа из Keycloak в журнал (ФТ-40): вход, неудачный вход, блокировка, выход.
+  # Сервер раз в 30 секунд забирает их служебным клиентом checklist-log. В профиле dev выключено.
+  keycloak-events:
+    enabled: ${KEYCLOAK_EVENTS:true}
+    url: ${KEYCLOAK_INTERNAL_URL:http://localhost:8180}
+    realm: checklist
+    client-id: checklist-log
+    client-secret: ${KEYCLOAK_LOG_SECRET:checklist-log-dev-secret}
 
 springdoc:
   swagger-ui:

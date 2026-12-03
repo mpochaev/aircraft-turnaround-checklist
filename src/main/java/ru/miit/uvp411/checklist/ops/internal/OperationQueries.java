@@ -49,10 +49,11 @@ public class OperationQueries {
                                 rs.getString("comment")),
                         new OperationContext.Turnaround(rs.getLong("turnaround_id"), rs.getString("turnaround_status"),
                                 rs.getInt("technician_id"), rs.getString("technician_login")), List.of()))
-                .optional();
+                .optional()
+                .map(context -> new OperationContext(context.operation(), context.turnaround(), predecessors(id)));
     }
 
-    List<OperationContext.Predecessor> predecessors(long id) {
+    private List<OperationContext.Predecessor> predecessors(long id) {
         return jdbc.sql("""
                         select p.id, o.code, o.name, p.status
                         from ops.exec_dependency d
@@ -65,11 +66,6 @@ public class OperationQueries {
                 .query((rs, row) -> new OperationContext.Predecessor(rs.getLong("id"), rs.getString("code"),
                         rs.getString("name"), rs.getString("status")))
                 .list();
-    }
-
-    void updateDelayCode(long id, int delayCodeId) {
-        jdbc.sql("update ops.operation_exec set delay_code_id = :delayCodeId where id = :id")
-                .param("id", id).param("delayCodeId", delayCodeId).update();
     }
 
     LocalDateTime start(long id, int executorId) {
@@ -90,6 +86,11 @@ public class OperationQueries {
         return jdbc.sql("select date_trunc('second', clock_timestamp()::timestamp)")
                 .query((rs, row) -> rs.getObject(1, LocalDateTime.class))
                 .single();
+    }
+
+    void updateDelayCode(long id, int delayCodeId) {
+        jdbc.sql("update ops.operation_exec set delay_code_id = :delayCodeId where id = :id")
+                .param("id", id).param("delayCodeId", delayCodeId).update();
     }
 
     void finish(long id, LocalDateTime actualEnd, int executorId, Integer delayCodeId) {
@@ -115,8 +116,8 @@ public class OperationQueries {
     }
 
     /** Повторное чтение после обработчика: клиент получает сохранённые значения, а не старый снимок. */
-    PatchResult patchResult(long id) {
-        Map<String, Object> row = Rows.clean(jdbc.sql("""
+    public Map<String, Object> operation(long id) {
+        return Rows.clean(jdbc.sql("""
                         select e.id, e.seq_no as "seqNo", o.code as "operationCode", o.name, e.status,
                                e.duration_min as "durationMin", e.is_mandatory as "isMandatory",
                                e.planned_start as "plannedStart", e.planned_end as "plannedEnd",
@@ -132,22 +133,21 @@ public class OperationQueries {
                                    )::integer end as "elapsedMin",
                                case when e.status = 'not_required' then 0 else greatest(0,
                                    floor(extract(epoch from (coalesce(e.actual_end, localtimestamp) - e.planned_end)) / 60)
-                                   )::integer end as "delayMin",
-                               jsonb_build_object('id', p.turnaround_id, 'status', p.status,
-                                   'progress', jsonb_build_object('done', p.mandatory_done, 'total', p.mandatory_total),
-                                   'delayRisk', coalesce(p.delay_risk, false)) as turnaround
+                                   )::integer end as "delayMin"
                         from ops.operation_exec e
                         join ref.operation o on o.id = e.operation_id
-                        join ops.v_turnaround_progress p on p.turnaround_id = e.turnaround_id
                         left join auth.app_user u on u.id = e.executor_id
                         left join ref.delay_code dc on dc.id = e.delay_code_id
                         where e.id = :id
                         """).param("id", id).query().singleRow());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> turnaround = (Map<String, Object>) row.remove("turnaround");
-        return new PatchResult(row, turnaround);
     }
 
-    record PatchResult(Map<String, Object> operation, Map<String, Object> turnaround) {
+    public Map<String, Object> turnaround(long id) {
+        return Rows.clean(jdbc.sql("""
+                        select turnaround_id as id, status,
+                               jsonb_build_object('done', mandatory_done, 'total', mandatory_total) as progress,
+                               coalesce(delay_risk, false) as "delayRisk"
+                        from ops.v_turnaround_progress where turnaround_id = :id
+                        """).param("id", id).query().singleRow());
     }
 }

@@ -35,24 +35,10 @@
         <span class="muted" id="offHint">станет доступна после подтверждения готовности</span>
     </div>
 </main>
-<dialog class="dialog" id="delayCodeDialog" aria-labelledby="delayCodeTitle">
-    <form method="dialog">
-        <h2 id="delayCodeTitle">Код задержки</h2>
-        <label class="field">
-            <span>Причина задержки</span>
-            <select class="select" name="delayCodeId" required autofocus></select>
-        </label>
-        <div class="actions">
-            <button type="submit" class="btn" value="cancel" formnovalidate>Отмена</button>
-            <button type="submit" class="btn btn-primary" value="finish">Завершить</button>
-        </div>
-    </form>
-</dialog>
 <script type="module">
     import { startPage, showError, every } from '/js/layout.js';
     import { api } from '/js/api.js';
     import { time, TURNAROUND_STATUS, operationClass, minutesBetween, localIso, escapeHtml } from '/js/format.js';
-    import { refSelect } from '/js/ui.js';
     import {
         renderActionButtons, runOperationAction, runTurnaroundAction, bindActionClicks, OPERATION_ACTIONS,
     } from '/js/actions.js';
@@ -60,39 +46,38 @@
     await startPage({ active: 'my' });
     const id = new URLSearchParams(location.search).get('id');
     const page = document.getElementById('page');
-    const delayCodeDialog = document.getElementById('delayCodeDialog');
-    const pendingOperations = new Set();
     let turnaround = null;
-    let delayCodeQueue = Promise.resolve();
+    let delayCodes = [];
+
+    try {
+        const delayData = await api.get('/ref/delay-codes', { isActive: 'true' });
+        delayCodes = delayData.items || [];
+    } catch (e) {
+        showError(page, e);
+    }
 
     function confirmContext() {
         if (!turnaround) return '';
         return `${turnaround.airline} ${turnaround.arrNumber} / ${turnaround.depNumber} · ${turnaround.aircraft} · стоянка ${turnaround.stand}`;
     }
 
-    async function showDelayCodeDialog(operationName) {
-        const select = delayCodeDialog.querySelector('select');
-        const codes = await refSelect(select, 'delay-codes', {
-            label: (code) => `${code.code} — ${code.name}`,
-            empty: 'Выберите код задержки',
-        });
-        if (!codes.length) {
-            throw new Error('В справочнике нет действующих кодов задержки');
+    function delayCodeLabel(op) {
+        if (!op.delayCode) return '';
+        if (typeof op.delayCode === 'object') {
+            return op.delayCode.code || '';
         }
-        document.getElementById('delayCodeTitle').textContent = `Код задержки — ${operationName}`;
-        return new Promise((resolve) => {
-            delayCodeDialog.returnValue = '';
-            delayCodeDialog.addEventListener('close', () => {
-                resolve(delayCodeDialog.returnValue === 'finish' ? Number(select.value) : null);
-            }, { once: true });
-            delayCodeDialog.showModal();
-        });
+        return String(op.delayCode);
     }
 
-    function chooseDelayCode(operationName) {
-        const selection = delayCodeQueue.then(() => showDelayCodeDialog(operationName));
-        delayCodeQueue = selection.catch(() => null);
-        return selection;
+    function factText(op) {
+        if (op.status === 'not_required') return '—';
+        if (op.actualStart && op.actualEnd) {
+            return `${time(op.actualStart)}–${time(op.actualEnd)}`;
+        }
+        if (op.actualStart) {
+            return `с ${time(op.actualStart)}`;
+        }
+        return '';
     }
 
     function predecessorNames(op, byCode, byId) {
@@ -110,16 +95,16 @@
     }
 
     function mark(op, byCode, byId) {
-        const attrs = pendingOperations.has(String(op.id)) ? 'disabled' : '';
         if (op.status === 'not_required') return 'Не требуется';
         if (op.status === 'problem') {
-            const actions = renderActionButtons(op.allowedActions || [], { primary: 'resolve', attrs });
+            const actions = renderActionButtons(op.allowedActions || [], { primary: 'resolve' });
             return `<span class="cl-mark">! Проблема: ${escapeHtml(op.comment || '')}${actions ? ' ' + actions : ''}</span>`;
         }
         if (op.status === 'done') {
-            const lag = minutesBetween(op.plannedEnd, op.actualEnd);
-            const actions = renderActionButtons(op.allowedActions || [], { attrs });
-            return `<span class="cl-mark">Выполнена${lag > 0 ? `, +${lag} мин` : ''}${op.delayCode ? `, код ${escapeHtml(op.delayCode)}` : ''}${actions ? ' ' + actions : ''}</span>`;
+            const lag = op.delayMin != null ? op.delayMin : minutesBetween(op.plannedEnd, op.actualEnd);
+            const code = delayCodeLabel(op);
+            const actions = renderActionButtons(op.allowedActions || []);
+            return `<span class="cl-mark">Выполнена${lag > 0 ? `, +${lag} мин` : ''}${code ? `, код ${escapeHtml(code)}` : ''}${actions ? ' ' + actions : ''}</span>`;
         }
 
         const waits = predecessorNames(op, byCode, byId);
@@ -130,15 +115,15 @@
         if (op.status === 'in_progress') {
             const passed = op.elapsedMin != null ? op.elapsedMin : minutesBetween(op.actualStart, localIso());
             const actions = (op.allowedActions && op.allowedActions.length)
-                ? renderActionButtons(op.allowedActions, { primary: 'finish', attrs })
-                : `<button type="button" class="btn" disabled title="Кнопка станет активной, когда сервер вернёт allowedActions">Завершить</button>
-                    <button type="button" class="btn" disabled title="Кнопка станет активной, когда сервер вернёт allowedActions">Проблема</button>`;
+                ? renderActionButtons(op.allowedActions, { primary: 'finish' })
+                : `<button type="button" class="btn" disabled>Завершить</button>
+                    <button type="button" class="btn" disabled>Проблема</button>`;
             return `<span class="cl-mark" data-op-id="${op.id}">${actions} (${passed} / ${op.durationMin} мин)${waitHtml ? ' ' + waitHtml : ''}</span>`;
         }
 
         const actions = (op.allowedActions && op.allowedActions.length)
-            ? renderActionButtons(op.allowedActions, { primary: 'start', attrs })
-            : '<button type="button" class="btn" disabled title="Кнопка станет активной, когда сервер вернёт allowedActions">Начать</button>';
+            ? renderActionButtons(op.allowedActions, { primary: 'start' })
+            : '<button type="button" class="btn" disabled>Начать</button>';
         return `<span class="cl-mark" data-op-id="${op.id}">${actions}${waitHtml ? ' ' + waitHtml : ''}</span>`;
     }
 
@@ -184,7 +169,7 @@
                     <td class="center">${op.seqNo}</td>
                     <td>${escapeHtml(op.name)}${op.isMandatory === false ? ' <span class="muted">(необяз.)</span>' : ''}</td>
                     <td class="center nowrap">${op.status === 'not_required' ? '—' : `${time(op.plannedStart)}–${time(op.plannedEnd)}`}</td>
-                    <td class="center nowrap">${op.actualStart ? time(op.actualStart) + (op.actualEnd ? '–' + time(op.actualEnd) : '') : ''}</td>
+                    <td class="center nowrap">${escapeHtml(factText(op))}</td>
                     <td class="${operationClass(op, now)}">${mark(op, byCode, byId)}</td>
                 </tr>`).join('');
         } catch (e) {
@@ -192,32 +177,21 @@
         }
     }
 
-    function disableOperationButtons(id, disabled) {
-        for (const button of page.querySelectorAll(`tr[data-op-id="${CSS.escape(id)}"] button[data-action]`)) {
-            button.disabled = disabled;
-        }
-    }
-
     bindActionClicks(page, async (action, btn) => {
-        const opId = btn.closest('tr[data-op-id]')?.dataset.opId;
-        if (opId) {
-            if (pendingOperations.has(opId)) return;
-            pendingOperations.add(opId);
-            disableOperationButtons(opId, true);
-        } else {
-            btn.disabled = true;
-        }
+        const opRow = btn.closest('[data-op-id]');
+        btn.disabled = true;
         try {
-            if (opId && OPERATION_ACTIONS[action]) {
-                const op = turnaround?.operations?.find((o) => o.id === Number(opId)) || {};
+            if (opRow && OPERATION_ACTIONS[action]) {
+                const opId = Number(opRow.dataset.opId);
+                const op = turnaround?.operations?.find((o) => o.id === opId) || {};
                 await runOperationAction({
-                    operationId: Number(opId),
+                    operationId: opId,
                     action,
                     operation: op,
-                    requestDelayCode: () => chooseDelayCode(op.name || 'Операция'),
                     confirmText: op.name || confirmContext(),
                     touch: true,
                     errorContainer: page,
+                    delayCodes,
                     onDone: () => load(false),
                 });
             } else {
@@ -232,10 +206,7 @@
             }
         } catch {
         } finally {
-            if (opId) {
-                pendingOperations.delete(opId);
-                disableOperationButtons(opId, false);
-            } else if (turnaround) {
+            if (turnaround) {
                 syncTurnaroundButtons(turnaround);
             } else {
                 btn.disabled = false;

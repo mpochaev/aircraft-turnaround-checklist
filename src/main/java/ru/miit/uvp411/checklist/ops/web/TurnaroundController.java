@@ -2,6 +2,7 @@ package ru.miit.uvp411.checklist.ops.web;
 
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import ru.miit.uvp411.checklist.ops.internal.OperationService;
 import ru.miit.uvp411.checklist.ops.internal.TurnaroundQueries;
+import ru.miit.uvp411.checklist.ops.internal.TurnaroundPatchRequest;
 import ru.miit.uvp411.checklist.ops.internal.TurnaroundRequest;
 import ru.miit.uvp411.checklist.ops.internal.TurnaroundService;
 import ru.miit.uvp411.checklist.ops.internal.TurnaroundTransitionRequest;
@@ -68,6 +70,7 @@ class TurnaroundController {
             @RequestParam(required = false) List<String> status,
             @RequestParam(required = false) Integer airlineId,
             @RequestParam(required = false) Integer aircraftId,
+            @RequestParam(required = false) Integer aircraftTypeId,
             @RequestParam(required = false) String flightNumber,
             @RequestParam(required = false) String standFrom,
             @RequestParam(required = false) String standTo,
@@ -78,8 +81,9 @@ class TurnaroundController {
         validateStatuses(status);
         validatePositive("airlineId", airlineId);
         validatePositive("aircraftId", aircraftId);
-        if (flightNumber != null && flightNumber.isBlank()) {
-            throw ApiException.validation("flightNumber", flightNumber, "Номер рейса не может быть пустым");
+        validatePositive("aircraftTypeId", aircraftTypeId);
+        if (flightNumber != null && !flightNumber.matches("\\d{1,4}")) {
+            throw ApiException.validation("flightNumber", flightNumber, "Номер рейса должен содержать от 1 до 4 цифр");
         }
         if (standFrom != null && standTo != null && standTo.compareTo(standFrom) < 0) {
             throw ApiException.validation("standTo", standTo, "Конец диапазона стоянок раньше начала");
@@ -88,18 +92,12 @@ class TurnaroundController {
         CurrentUser user = CurrentUser.get();
         String onlyTechnician = user.can("turnarounds.read_all") ? null : user.login();
         Paging paging = Paging.of(page, size);
-        TurnaroundQueries.Filter filter = new TurnaroundQueries.Filter(
-                period[0], period[1], status, airlineId, aircraftId, flightNumber, standFrom, standTo,
-                onlyIssues, onlyTechnician);
-        TurnaroundQueries.Page result = queries.find(filter, paging);
-        Map<Long, List<Map<String, Object>>> operations = queries.operationsFor(
-                result.items().stream().map(item -> ((Number) item.get("id")).longValue()).toList());
-        for (Map<String, Object> item : result.items()) {
-            long id = ((Number) item.get("id")).longValue();
-            item.put("operations", operations.getOrDefault(id, List.of()));
-            item.put("allowedActions", transitions.allowedActions(item, user));
-        }
-        return Map.of("items", result.items(), "total", result.total(), "summary", queries.summary(filter));
+        TurnaroundQueries.Page result = queries.find(new TurnaroundQueries.Filter(
+                period[0], period[1], status, airlineId, aircraftId, aircraftTypeId,
+                flightNumber, standFrom, standTo,
+                onlyIssues, onlyTechnician), paging);
+        return Map.of("items", result.items().stream().map(item -> withOperationActions(item, user)).toList(),
+                "total", result.total(), "summary", result.summary());
     }
 
     @PostMapping
@@ -108,27 +106,95 @@ class TurnaroundController {
         return ResponseEntity.status(HttpStatus.CREATED).body(turnaroundService.create(request));
     }
 
+    @PatchMapping("/{id}")
+    @PreAuthorize("hasAnyAuthority('turnarounds.manage', 'turnarounds.service')")
+    Map<String, Object> update(@PathVariable long id, @RequestBody TurnaroundPatchRequest request) {
+        if (id <= 0) {
+            throw ApiException.validation("id", id, "Идентификатор должен быть положительным");
+        }
+        if (request != null && "in_service".equals(request.status())) {
+            if (request.cancelReason() != null || request.technicianId() != null) {
+                throw ApiException.validation("status", request.status(),
+                        "Постановка ВС не может содержать другие изменения");
+            }
+            transitions.update(id, new TurnaroundTransitionRequest("in_service"));
+        } else {
+            turnaroundService.update(id, request);
+        }
+        CurrentUser user = CurrentUser.get();
+        Map<String, Object> row = queries.row(id).orElseThrow(() -> ApiException.notFound("Оборот"));
+        return withOperationActions(row, user);
+    }
+
     @GetMapping("/{id}")
     Map<String, Object> one(@PathVariable long id) {
         CurrentUser user = CurrentUser.get();
-        Map<String, Object> turnaround = queries.byId(id)
-                .orElseThrow(() -> ApiException.notFound("Оборот"));
-        if (!user.can("turnarounds.read_all") && !user.login().equals(turnaround.get("technicianLogin"))) {
+        Map<String, Object> t = queries.byId(id).orElseThrow(() -> ApiException.notFound("Оборот"));
+        if (!user.can("turnarounds.read_all") && !user.login().equals(t.get("technicianLogin"))) {
             throw ApiException.notFound("Оборот");   // спецификация 7.5: чужой оборот выглядит как несуществующий
         }
-        Map<String, Object> body = new LinkedHashMap<>(turnaround);
+        Map<String, Object> body = new LinkedHashMap<>(t);
         body.put("operations", queries.operations(id).stream()
-                .map(operation -> operationService.withAllowedActions(operation, (String) turnaround.get("status"),
-                        (String) turnaround.get("technicianLogin"), user))
+                .map(operation -> operationService.withAllowedActions(operation, (String) t.get("status"),
+                        (String) t.get("technicianLogin"), user))
                 .toList());
-        body.put("allowedActions", transitions.allowedActions(turnaround, user));
+        body.put("allowedActions", turnaroundAllowedActions(t, user));
         return body;
     }
 
-    @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyAuthority('turnarounds.manage', 'turnarounds.service')")
-    Map<String, Object> update(@PathVariable long id, @Valid @RequestBody TurnaroundTransitionRequest request) {
-        return transitions.update(id, request);
+    private Map<String, Object> withOperationActions(Map<String, Object> source, CurrentUser user) {
+        Map<String, Object> row = new LinkedHashMap<>(source);
+        String status = (String) row.get("status");
+        String technicianLogin = (String) row.remove("technicianLogin");
+        Object rawOperations = row.get("operations");
+        if (!(rawOperations instanceof List<?> operations)) {
+            throw new IllegalStateException("Запрос оборота вернул operations не в виде списка");
+        }
+        row.put("operations", operations.stream().map(operation -> {
+            if (!(operation instanceof Map<?, ?> values)) {
+                throw new IllegalStateException("Запрос оборота вернул операцию не в виде объекта");
+            }
+            Map<String, Object> fields = new LinkedHashMap<>();
+            values.forEach((key, value) -> {
+                if (!(key instanceof String name)) {
+                    throw new IllegalStateException("Запрос оборота вернул поле операции без строкового имени");
+                }
+                fields.put(name, value);
+            });
+            return operationService.withAllowedActions(fields, status, technicianLogin, user);
+        }).toList());
+        int done = 0;
+        int total = -1;   // нет данных о прогрессе: готовность не предлагаем
+        if (row.get("progress") instanceof Map<?, ?> progress) {
+            done = number(progress.get("done"));
+            total = number(progress.get("total"));
+        }
+        row.put("allowedActions", turnaroundAllowedActions(row, user));
+        return row;
+    }
+
+    private List<String> turnaroundAllowedActions(Map<String, Object> turnaround, CurrentUser user) {
+        int done = number(turnaround.get("mandatoryDone"));
+        int total = number(turnaround.get("mandatoryTotal"));
+        if (turnaround.get("progress") instanceof Map<?, ?> progress) {
+            done = number(progress.get("done"));
+            total = number(progress.get("total"));
+        }
+        List<String> actions = new ArrayList<>(TurnaroundService.allowedActions(
+                (String) turnaround.get("status"), done, total, user));
+        Map<String, Object> transitionView = new LinkedHashMap<>(turnaround);
+        transitionView.put("mandatoryDone", done);
+        transitionView.put("mandatoryTotal", total);
+        for (String action : transitions.allowedActions(transitionView, user)) {
+            if (!actions.contains(action)) {
+                actions.add(action);
+            }
+        }
+        return List.copyOf(actions);
+    }
+
+    private static int number(Object value) {
+        return value instanceof Number n ? n.intValue() : 0;
     }
 
     private static LocalDate[] period(LocalDate dateFrom, LocalDate dateTo, LocalDate date) {
@@ -157,7 +223,7 @@ class TurnaroundController {
     }
 
     private static void validateStatuses(List<String> statuses) {
-        if (statuses != null && (statuses.isEmpty() || statuses.stream().anyMatch(status -> !STATUSES.contains(status)))) {
+        if (statuses != null && (statuses.isEmpty() || statuses.stream().anyMatch(s -> !STATUSES.contains(s)))) {
             throw ApiException.validation("status", statuses, "Список содержит неизвестный статус оборота");
         }
     }

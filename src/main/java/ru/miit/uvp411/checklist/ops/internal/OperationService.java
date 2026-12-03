@@ -40,27 +40,23 @@ public class OperationService {
         if (!action.permitted(user, context.turnaround().technicianLogin())) {
             throw ApiException.forbidden();
         }
-        String turnaroundStatus = context.turnaround().status();
-        boolean readyDelayCode = action == OperationAction.DELAY_CODE && "ready".equals(turnaroundStatus);
-        if (!"in_service".equals(turnaroundStatus) && !readyDelayCode) {
-            String message = action == OperationAction.DELAY_CODE
-                    ? "Код задержки можно изменить во время обслуживания или после подтверждения готовности"
-                    : "Оборот должен находиться в статусе «Обслуживание»";
+        boolean delayCodeAfterReady = action == OperationAction.DELAY_CODE
+                && "ready".equals(context.turnaround().status());
+        if (!"in_service".equals(context.turnaround().status()) && !delayCodeAfterReady) {
             throw new ApiException(HttpStatus.CONFLICT, OpsErrors.TURNAROUND_NOT_IN_SERVICE,
-                    message);
+                    action == OperationAction.DELAY_CODE
+                            ? "Код задержки можно изменить во время обслуживания или после подтверждения готовности"
+                            : "Оборот должен находиться в статусе «Обслуживание»");
         }
         OperationActionHandler handler = handlers.get(action);
         if (handler == null) {
             throw new ApiException(HttpStatus.CONFLICT, OpsErrors.INVALID_TRANSITION,
                     "Обработчик действия ещё не подключён");
         }
-        if (action == OperationAction.START || action == OperationAction.REVERT) {
-            context = new OperationContext(context.operation(), context.turnaround(), queries.predecessors(id));
-        }
         handler.handle(context, request);
-        OperationQueries.PatchResult result = queries.patchResult(id);
-        return Map.of("operation", withAllowedActions(result.operation(), (String) result.turnaround().get("status"),
-                context.turnaround().technicianLogin(), user), "turnaround", result.turnaround());
+        Map<String, Object> turnaround = queries.turnaround(context.turnaround().id());
+        return Map.of("operation", withAllowedActions(queries.operation(id), (String) turnaround.get("status"),
+                context.turnaround().technicianLogin(), user), "turnaround", turnaround);
     }
 
     public Map<String, Object> withAllowedActions(Map<String, Object> operation, String turnaroundStatus,

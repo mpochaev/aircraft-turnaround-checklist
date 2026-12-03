@@ -1,5 +1,6 @@
 package ru.miit.uvp411.checklist.ops;
 
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -8,7 +9,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -26,7 +26,7 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
 
         mvc.perform(get("/api/v1/turnarounds/{id}", turnaroundId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.allowedActions[0]", is("in_service")));
+                .andExpect(jsonPath("$.allowedActions", hasItem("in_service")));
 
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"in_service\"}"))
@@ -140,16 +140,36 @@ class TurnaroundSupervisorApiTest extends IntegrationTest {
         mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
                 .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("MANDATORY_NOT_DONE")));
+    }
+
+    @Test
+    void technicianCannotConfirmReadinessAndOtherStatusesAreRejected() throws Exception {
+        LocalDateTime sta = LocalDate.now().atTime(9, 0);
+        long turnaroundId = data.turnaround("RA-73725", "in_service", sta, sta.plusHours(2), sta, null, null);
+        data.operation(turnaroundId, "DEBOARD", "done",
+                sta.plusMinutes(5), sta.plusMinutes(15), sta.plusMinutes(15), null);
+
+        mvc.perform(patch("/api/v1/turnarounds/{id}", turnaroundId)
+                        .header("X-Dev-User", "tech07").header("X-Dev-Roles", "technician")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code", is("FORBIDDEN")));
+
+        long planned = data.turnaround("RA-89041", "planned", sta, sta.plusHours(2), null, null, null);
+        mvc.perform(patch("/api/v1/turnarounds/{id}", planned)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ready\"}"))
+                .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code", is("INVALID_TRANSITION")));
+        mvc.perform(get("/api/v1/turnarounds/{id}", planned))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.allowedActions[0]", is("cancelled")));
     }
 
     private String assignNumericStand(long turnaroundId) {
-        String standCode = Integer.toString(10_000 + Math.floorMod(UUID.randomUUID().hashCode(), 80_000));
-        Integer standId = jdbc.sql("""
-                        select stand_id from ops.turnaround where id = :id
-                        """).param("id", turnaroundId).query(Integer.class).single();
-        jdbc.sql("update ref.stand set code = :code where id = :id")
-                .param("code", standCode).param("id", standId).update();
-        return standCode;
+        return jdbc.sql("""
+                        select s.code from ops.turnaround t
+                        join ref.stand s on s.id = t.stand_id where t.id = :id
+                        """).param("id", turnaroundId).query(String.class).single();
     }
 }

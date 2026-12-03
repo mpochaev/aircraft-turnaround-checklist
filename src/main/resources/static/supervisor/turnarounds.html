@@ -6,29 +6,6 @@
     <title>Обороты</title>
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/ui.css">
-    <style>
-        .turnaround-table { table-layout: fixed; min-width: calc(32rem + var(--operation-columns, 0) * 3.5rem); }
-        .table.turnaround-table th, .table.turnaround-table td {
-            padding-inline: var(--sp-1);
-            white-space: normal;
-            overflow-wrap: anywhere;
-        }
-        .turnaround-table .flight-column { width: 7rem; }
-        .turnaround-table .aircraft-column { width: 6rem; }
-        .turnaround-table .stand-column { width: 2.5rem; }
-        .turnaround-table .time-column { width: 3.25rem; }
-        .turnaround-table .progress-column { width: 5rem; }
-        .turnaround-table .status-column { width: 8rem; }
-        .table.turnaround-table th[title], .table.turnaround-table td[data-tip] {
-            padding-inline: 0;
-            font-size: var(--fs-small);
-        }
-        .turnaround-table .btn { max-width: 100%; padding-inline: var(--sp-1); white-space: normal; }
-        @media (min-width: 79rem) {
-            .turnaround-table-wrap:not(.wide-operations) { overflow: visible; }
-            .turnaround-table-wrap:not(.wide-operations) td[data-tip]:hover::after { left: auto; right: 0; width: 16rem; }
-        }
-    </style>
 </head>
 <body>
 <header class="app-header"></header>
@@ -37,27 +14,37 @@
         <h1>Обороты</h1>
         <div class="actions"><a class="btn" href="/supervisor/turnaround-new.html">Создать оборот</a></div>
     </div>
-    <div class="toolbar">
-        <label>Дата <input type="date" class="input" id="date"></label>
-        <label>Стоянки от <input type="number" class="input" id="standFrom" min="0" placeholder="№"></label>
-        <label>до <input type="number" class="input" id="standTo" min="0" placeholder="№"></label>
-        <label>Авиакомпания
-            <select class="select" id="airlineId"><option value="">Все</option></select>
+    <form class="toolbar" id="filters">
+        <label>С <input type="date" class="input" name="dateFrom" required></label>
+        <label>по <input type="date" class="input" name="dateTo" required></label>
+        <label>Статус
+            <select class="select" name="status">
+                <option value="">Все</option><option value="planned">Запланирован</option>
+                <option value="in_service">Обслуживание</option><option value="ready">Готов</option>
+                <option value="closed">Закрыт</option><option value="cancelled">Отменён</option>
+            </select>
         </label>
+        <label>Авиакомпания <select class="select" name="airlineId"><option value="">Все</option></select></label>
+        <label>Тип ВС <select class="select" name="aircraftTypeId"><option value="">Все</option></select></label>
+        <label>Борт <select class="select" name="aircraftId"><option value="">Все</option></select></label>
+        <label>Рейс <input class="input" name="flightNumber" inputmode="numeric" pattern="[0-9]{1,4}" size="6"></label>
+        <label>Стоянки от <input class="input" name="standFrom" size="6" placeholder="№"></label>
+        <label>до <input class="input" name="standTo" size="6" placeholder="№"></label>
         <details id="operationFilter">
             <summary>Операции</summary>
             <div id="operationChoices"></div>
         </details>
-        <label><input type="checkbox" id="onlyIssues"> только с отставанием или проблемой</label>
+        <label><input type="checkbox" name="onlyIssues"> только с отставанием или проблемой</label>
+        <button class="btn btn-primary">Показать</button>
         <span class="muted small" id="updated"></span>
-    </div>
-    <div class="table-wrap turnaround-table-wrap">
-        <table class="table compact turnaround-table">
+    </form>
+    <div class="table-wrap">
+        <table class="table compact">
             <thead id="head"></thead>
             <tbody id="rows"></tbody>
         </table>
     </div>
-    <div class="pager hidden" id="pager"></div>
+    <div id="pager"></div>
     <div class="legend">
         <span><i class="st-not_started"></i> не начата</span>
         <span><i class="st-in_progress"></i> в работе</span>
@@ -71,53 +58,28 @@
 <script type="module">
     import { startPage, showError, every } from '/js/layout.js';
     import { api } from '/js/api.js';
-    import { TURNAROUND_ACTIONS } from '/js/actions.js';
     import { time, today, localIso, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, escapeHtml } from '/js/format.js';
-    import { confirmDialog } from '/js/ui.js';
-
-    const operationHeadings = new Map([
-        ['STAIRS', 'Трап'],
-        ['DEBOARD', 'Высадка'],
-        ['UNLOAD', 'Выгрузка'],
-        ['INSPECT', 'Осмотр'],
-        ['WATER', 'Санузлы'],
-        ['FUEL', 'Заправка'],
-        ['CLEAN', 'Уборка'],
-        ['CATERING', 'Питание'],
-        ['LOAD', 'Загрузка'],
-        ['BOARD', 'Посадка'],
-        ['DEICE', 'ПОО'],
-        ['CLOSE', 'Закрытие'],
-    ]);
+    import { refSelect, pager, confirmDialog } from '/js/ui.js';
 
     const me = await startPage({ active: 'turnarounds' });
-    const dateInput = document.getElementById('date');
-    const standFrom = document.getElementById('standFrom');
-    const standTo = document.getElementById('standTo');
-    const airlineSelect = document.getElementById('airlineId');
-    const onlyIssues = document.getElementById('onlyIssues');
-    const tableWrap = document.querySelector('.turnaround-table-wrap');
+    const page = document.getElementById('page');
+    const form = document.getElementById('filters');
     const rows = document.getElementById('rows');
     const head = document.getElementById('head');
-    const pager = document.getElementById('pager');
-    const pendingReady = new Set();
-    const pageSize = 50;
+    const PAGE_SIZE = 50;
+    const FIELDS = ['dateFrom', 'dateTo', 'status', 'airlineId', 'aircraftTypeId', 'aircraftId',
+        'flightNumber', 'standFrom', 'standTo'];
     const storageKey = `supervisor-turnarounds:${me.login}`;
     const saved = readFilters();
     const state = {
         items: [],
-        summary: { problems: 0 },
+        summary: { problems: 0, delayed: 0 },
         total: 0,
         page: 1,
         operations: [],
         selectedOperations: saved?.selectedOperations ?? null,
         requestId: 0,
     };
-
-    dateInput.value = saved?.date || today();
-    standFrom.value = saved?.standFrom || '';
-    standTo.value = saved?.standTo || '';
-    onlyIssues.checked = saved?.onlyIssues === true;
 
     function readFilters() {
         try {
@@ -128,14 +90,22 @@
     }
 
     function persistFilters() {
+        const values = Object.fromEntries(FIELDS.map((name) => [name, form[name].value]));
         localStorage.setItem(storageKey, JSON.stringify({
-            date: dateInput.value,
-            standFrom: standFrom.value,
-            standTo: standTo.value,
-            airlineId: airlineSelect.value,
-            onlyIssues: onlyIssues.checked,
+            ...values,
+            onlyIssues: form.onlyIssues.checked,
             selectedOperations: state.selectedOperations,
         }));
+    }
+
+    async function loadAll(dictionary) {
+        const items = [];
+        for (let pageNo = 1; ; pageNo++) {
+            const data = await api.get(`/ref/${dictionary}`, { isActive: 'true', page: pageNo, size: 100 });
+            items.push(...data.items);
+            if (items.length >= data.total || !data.items.length) break;
+        }
+        return items;
     }
 
     function selectedOperationCodes() {
@@ -157,17 +127,11 @@
     function renderHead() {
         const selected = new Set(selectedOperationCodes());
         const columns = state.operations.filter((operation) => selected.has(operation.code));
-        tableWrap.style.setProperty('--operation-columns', columns.length);
-        tableWrap.classList.toggle('wide-operations', columns.length > operationHeadings.size);
         head.innerHTML = `<tr>
-            <th class="flight-column">Оборот</th><th class="aircraft-column">Борт / тип</th>
-            <th class="stand-column">Ст.</th><th class="time-column">Пост.</th>
-            ${columns.map((operation) => {
-                const name = escapeHtml(operation.name);
-                const heading = escapeHtml(operationHeadings.get(operation.code) ?? operation.name);
-                return `<th title="${name}" aria-label="${name}">${heading}</th>`;
-            }).join('')}
-            <th class="progress-column">Прогресс</th><th class="status-column">Статус</th>
+            <th>Оборот</th><th>Маршруты</th><th>Борт / тип</th><th>Ст.</th><th>Техник</th>
+            <th>STA</th><th>STD</th><th>Пост.</th>
+            ${columns.map((operation) => `<th title="${escapeHtml(operation.name)}">${escapeHtml(operation.name)}</th>`).join('')}
+            <th>Прогресс</th><th>Статус</th>
         </tr>`;
         return columns;
     }
@@ -183,7 +147,7 @@
             return '—';
         }
         if (operation.status === 'in_progress') {
-            return `${operation.elapsedMin || 0} / ${operation.durationMin}`;
+            return `${operation.elapsedMin || 0} / ${operation.durationMin ?? '—'}`;
         }
         if (operation.status === 'done') {
             const delay = operation.delayMin > 0 ? ` +${operation.delayMin}` : '';
@@ -198,86 +162,76 @@
             `План: ${time(operation.plannedStart)}–${time(operation.plannedEnd)}`,
             `Факт: ${time(operation.actualStart) || '—'}–${time(operation.actualEnd) || '—'}`,
             `Отставание: ${operation.delayMin || 0} мин`,
-            `Код задержки: ${operation.delayCode || '—'}`,
-            `Техник: ${turnaround.technician || '—'}`,
+            `Код задержки: ${operation.delayCode?.code || '—'}`,
+            `Исполнитель: ${operation.executor?.shortName || turnaround.technician?.shortName || '—'}`,
             `Комментарий: ${operation.comment || '—'}`,
         ];
         return escapeHtml(lines.join('\n'));
     }
 
     function renderOperationCell(operation, turnaround) {
-        const status = operation?.status || 'not_started';
         const css = operation ? operationClass(operation, localIso()) : 'st-not_started';
         return `<td class="${css} center nowrap" data-tip="${operation ? operationTip(operation, turnaround) : ''}">
             ${escapeHtml(operationText(operation))}</td>`;
     }
 
     function renderStatus(turnaround) {
-        const status = TURNAROUND_STATUS[turnaround.status] || turnaround.status;
         const messages = [
-            escapeHtml(status),
+            escapeHtml(TURNAROUND_STATUS[turnaround.status] || turnaround.status),
             turnaround.problems > 0 ? '<br>! Проблема' : '',
-            turnaround.delayRisk && ['planned', 'in_service'].includes(turnaround.status)
+            turnaround.atRisk && ['planned', 'in_service'].includes(turnaround.status)
                 ? '<br><b>риск задержки</b>' : '',
         ].join('');
-        const disabled = pendingReady.has(String(turnaround.id)) ? 'disabled' : '';
         const action = turnaround.allowedActions?.includes('ready')
-            ? `<br><button class="btn btn-primary" type="button" data-ready="${turnaround.id}" ${disabled}>Подтвердить готовность</button>`
+            ? `<br><button class="btn btn-primary" type="button" data-ready="${turnaround.id}">Подтвердить готовность</button>`
             : '';
         return `${messages}${action}`;
     }
 
     function render(data) {
         state.items = data.items || [];
-        state.summary = data.summary || { problems: 0 };
+        state.summary = data.summary || { problems: 0, delayed: 0 };
         state.total = Number(data.total || 0);
         document.getElementById('header-counters').innerHTML =
-            `Проблемы <span class="counter">${Number(state.summary.problems ?? 0)}</span>`;
+            `Проблемы <span class="counter">${Number(state.summary.problems ?? 0)}</span>`
+            + ` · отстают <span class="counter">${Number(state.summary.delayed ?? 0)}</span>`;
         const columns = renderHead();
-        rows.innerHTML = state.items.length ? state.items.map((turnaround) => {
-            const byCode = new Map((turnaround.operations || []).map((operation) => [operation.operationCode, operation]));
-            const departureAirline = turnaround.depAirline && turnaround.depAirline !== turnaround.airline
-                ? `${escapeHtml(turnaround.depAirline)} ` : '';
-            return `<tr class="clickable" data-id="${turnaround.id}">
-                <td class="nowrap">${escapeHtml(turnaround.airline)} ${escapeHtml(turnaround.arrNumber)} / ${departureAirline}${escapeHtml(turnaround.depNumber)}</td>
-                <td class="nowrap">${escapeHtml(turnaround.aircraft)} ${escapeHtml(turnaround.aircraftType)}</td>
-                <td class="center">${escapeHtml(turnaround.stand)}</td>
-                <td class="center">${time(turnaround.onBlockAt) || '—'}</td>
-                ${columns.map((operation) => renderOperationCell(byCode.get(operation.code), turnaround)).join('')}
-                <td class="center nowrap">${turnaround.mandatoryDone} / ${turnaround.mandatoryTotal}</td>
-                <td class="center">${renderStatus(turnaround)}</td>
+        rows.innerHTML = state.items.length ? state.items.map((t) => {
+            const byCode = new Map((t.operations || []).map((operation) => [operation.operationCode, operation]));
+            return `<tr class="clickable" data-id="${t.id}">
+                <td class="nowrap">${escapeHtml(t.arrFlight.code)} / ${escapeHtml(t.depFlight.code)}</td>
+                <td class="nowrap">${escapeHtml(t.arrFlight.route)} → ${escapeHtml(t.depFlight.route)}</td>
+                <td class="nowrap">${escapeHtml(t.aircraft.tailNumber)} ${escapeHtml(t.aircraft.typeCode)}</td>
+                <td class="center">${escapeHtml(t.stand)}</td>
+                <td class="nowrap">${escapeHtml(t.technician.shortName)}</td>
+                <td class="center">${time(t.arrFlight.sta)}</td>
+                <td class="center">${time(t.depFlight.std)}</td>
+                <td class="center">${time(t.onBlockAt) || '—'}</td>
+                ${columns.map((operation) => renderOperationCell(byCode.get(operation.code), t)).join('')}
+                <td class="center nowrap">${t.progress.done} / ${t.progress.total}</td>
+                <td class="center">${renderStatus(t)}</td>
             </tr>`;
-        }).join('') : `<tr><td colspan="${columns.length + 6}" class="center muted">Оборотов нет</td></tr>`;
-        const pages = Math.max(1, Math.ceil(state.total / pageSize));
-        if (pages > 1) {
-            pager.classList.remove('hidden');
-            pager.innerHTML = `
-                <button class="btn" type="button" data-page="${state.page - 1}" ${state.page <= 1 ? 'disabled' : ''}>Назад</button>
-                <span>Страница ${state.page} из ${pages} · ${state.total} оборотов</span>
-                <button class="btn" type="button" data-page="${state.page + 1}" ${state.page >= pages ? 'disabled' : ''}>Далее</button>`;
-        } else {
-            pager.classList.add('hidden');
-            pager.innerHTML = '';
-        }
+        }).join('') : `<tr><td colspan="${columns.length + 10}" class="center muted">Оборотов нет</td></tr>`;
+        pager(document.getElementById('pager'), {
+            page: state.page, size: PAGE_SIZE, total: state.total,
+            onPage: (p) => { state.page = p; load(false); },
+        });
     }
 
     async function load(background = false) {
         const requestId = ++state.requestId;
         const params = {
-            date: dateInput.value,
-            standFrom: standFrom.value,
-            standTo: standTo.value,
-            airlineId: airlineSelect.value,
-            onlyIssues: onlyIssues.checked ? 'true' : '',
-            page: String(state.page),
-            size: String(pageSize),
+            ...Object.fromEntries(FIELDS.map((name) => [name, form[name].value.trim()])),
+            onlyIssues: form.onlyIssues.checked,
+            page: state.page,
+            size: PAGE_SIZE,
         };
         try {
             const data = await api.get('/turnarounds', params, { background });
             if (requestId !== state.requestId) {
                 return;
             }
-            const lastPage = Math.max(1, Math.ceil(Number(data.total || 0) / pageSize));
+            const lastPage = Math.max(1, Math.ceil(Number(data.total || 0) / PAGE_SIZE));
             if (state.page > lastPage) {
                 state.page = lastPage;
                 await load(background);
@@ -288,41 +242,55 @@
                 `обновлено ${new Date().toLocaleTimeString('ru-RU').slice(0, 5)}`;
         } catch (error) {
             if (requestId === state.requestId) {
-                showError(document.getElementById('page'), error);
+                showError(page, error);
             }
         }
     }
 
+    form.dateFrom.value = saved?.dateFrom || today();
+    form.dateTo.value = saved?.dateTo || today();
+    form.status.value = saved?.status || '';
+    form.flightNumber.value = saved?.flightNumber || '';
+    form.standFrom.value = saved?.standFrom || '';
+    form.standTo.value = saved?.standTo || '';
+    form.onlyIssues.checked = saved?.onlyIssues === true;
     try {
-        const [airlines, operations] = await Promise.all([
-            api.get('/ref/airlines'),
-            api.get('/ref/operations'),
+        const [, , , operations] = await Promise.all([
+            refSelect(form.airlineId, 'airlines',
+                { label: (r) => `${r.iataCode} — ${r.name}`, selected: saved?.airlineId || '' }),
+            refSelect(form.aircraftTypeId, 'aircraft-types', { label: (r) => r.code, selected: saved?.aircraftTypeId || '' }),
+            refSelect(form.aircraftId, 'aircraft', { label: (r) => r.tailNumber, selected: saved?.aircraftId || '' }),
+            loadAll('operations'),
         ]);
-        state.operations = operations.items;
-        airlineSelect.innerHTML += airlines.items.map((airline) =>
-            `<option value="${airline.id}">${escapeHtml(airline.iataCode)} — ${escapeHtml(airline.name)}</option>`
-        ).join('');
-        airlineSelect.value = saved?.airlineId || '';
+        state.operations = operations;
         if (state.selectedOperations !== null) {
             state.selectedOperations = state.selectedOperations.filter((code) =>
                 state.operations.some((operation) => operation.code === code));
         }
         renderOperationChoices();
-        persistFilters();
     } catch (error) {
-        showError(document.getElementById('page'), error);
+        showError(page, error);
     }
 
-    for (const control of [dateInput, standFrom, standTo, airlineSelect, onlyIssues]) {
-        control.addEventListener('change', () => {
-            state.page = 1;
-            persistFilters();
-            load(false);
-        });
-    }
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        state.page = 1;
+        persistFilters();
+        load(false);
+    });
+    form.addEventListener('change', (event) => {
+        if (event.target.closest('#operationChoices')) {
+            return;
+        }
+        if (['flightNumber', 'standFrom', 'standTo'].includes(event.target.name)) {
+            return;   // текстовые поля применяются кнопкой «Показать» или Enter
+        }
+        state.page = 1;
+        persistFilters();
+        load(false);
+    });
     document.getElementById('operationChoices').addEventListener('change', (event) => {
-        const input = event.target.closest('input[data-operation]');
-        if (!input) {
+        if (!event.target.closest('input[data-operation]')) {
             return;
         }
         state.selectedOperations = [...document.querySelectorAll('#operationChoices input:checked')]
@@ -331,38 +299,21 @@
         render({ items: state.items, total: state.total, summary: state.summary });
     });
 
-    pager.addEventListener('click', (event) => {
-        const button = event.target.closest('button[data-page]');
-        if (!button || button.disabled) {
-            return;
-        }
-        state.page = Number(button.dataset.page);
-        load(false);
-    });
-
     rows.addEventListener('click', async (event) => {
         const button = event.target.closest('button[data-ready]');
         if (button) {
             event.stopPropagation();
-            const turnaroundId = button.dataset.ready;
-            if (pendingReady.has(turnaroundId)) return;
-            pendingReady.add(turnaroundId);
+            const ok = await confirmDialog({ title: 'Подтвердить готовность ВС?', ok: 'Подтвердить' });
+            if (!ok) {
+                return;
+            }
             button.disabled = true;
             try {
-                const action = TURNAROUND_ACTIONS.ready;
-                const confirmed = await confirmDialog({
-                    ...action.confirm,
-                    text: button.closest('tr').cells[0].textContent.trim(),
-                });
-                if (confirmed) {
-                    await api.patch(`/turnarounds/${turnaroundId}`, action.body);
-                    await load(false);
-                }
+                await api.patch(`/turnarounds/${button.dataset.ready}`, { status: 'ready' });
+                await load(false);
             } catch (error) {
-                showError(document.getElementById('page'), error);
-            } finally {
-                pendingReady.delete(turnaroundId);
-                rows.querySelector(`button[data-ready="${CSS.escape(turnaroundId)}"]`)?.removeAttribute('disabled');
+                button.disabled = false;
+                showError(page, error);
             }
             return;
         }
