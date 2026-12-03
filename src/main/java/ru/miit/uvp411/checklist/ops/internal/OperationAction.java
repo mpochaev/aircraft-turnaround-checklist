@@ -25,13 +25,6 @@ public enum OperationAction {
     }
 
     public boolean permitted(CurrentUser user, String technicianLogin) {
-        if (user.can("operations.manage") && this == DELAY_CODE) {
-            return true;
-        }
-        boolean execution = permission.equals("operations.execute") || this == DELAY_CODE;
-        if (execution) {
-            return user.can("operations.execute") && user.login().equals(technicianLogin);
-        }
-        return user.can(permission);
+        return user.can(permission) && (!permission.equals("operations.execute") || user.login().equals(technicianLogin));
     }
 }

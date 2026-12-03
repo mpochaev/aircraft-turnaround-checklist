@@ -54,10 +54,7 @@ class FinishHandler implements OperationActionHandler {
                 values(operation.status(), operation.actualEnd(), operation.executorId(), operation.delayCodeId()),
                 values("done", actualEnd, executorId, delayCodeId));
         if (!Objects.equals(operation.delayCodeId(), delayCodeId)) {
-            Map<String, Object> before = new LinkedHashMap<>();
-            before.put("delayCodeId", operation.delayCodeId());
-            audit.operation("delay_code", operation.id(), context.turnaround().id(),
-                    before, Map.of("delayCodeId", delayCodeId));
+            audit.operationDelayCode(context, delayCodeId);
         }
         turnaroundTransitions.completeWhenMandatoryOperationsDone(context.turnaround().id());
     }

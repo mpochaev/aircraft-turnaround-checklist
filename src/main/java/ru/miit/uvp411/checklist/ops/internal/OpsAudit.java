@@ -50,7 +50,17 @@ public class OpsAudit {
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("status", previous.status());
         before.put("comment", previous.comment());
-        operation(actionType, previous.id(), context.turnaround().id(), before, Map.of("status", status, "comment", comment));
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("status", status);
+        after.put("comment", comment);
+        operation(actionType, previous.id(), context.turnaround().id(), before, after);
+    }
+
+    void operationDelayCode(OperationContext context, int delayCodeId) {
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("delayCodeId", context.operation().delayCodeId());
+        operation("delay_code", context.operation().id(), context.turnaround().id(),
+                before, Map.of("delayCodeId", delayCodeId));
     }
 
     private static Map<String, Object> snapshot(Map<String, Object> values) {
