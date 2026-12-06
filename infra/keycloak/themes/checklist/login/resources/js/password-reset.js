@@ -52,7 +52,7 @@ function initPasswordReset() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     login: new FormData(form).get('login'),
-                    reason: 'Заявка со страницы входа',
+                    reason: 'Забыл пароль (заявка со страницы входа)',
                 }),
             });
             const result = await response.json();

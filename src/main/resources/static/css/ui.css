@@ -168,6 +168,8 @@ input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; margin:
 .touch .table td, .touch .table th { padding: var(--sp-3); }
 
 /* ---------- статусы операций (таблица 3 ЧТЗ) ---------- */
+.table th .th-sort { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.table th .th-sort:hover { color: var(--c-text); }
 .st-not_started { background: var(--st-not-started); }
 .st-in_progress { background: var(--st-in-progress); }
 .st-done { background: var(--st-done); }
@@ -241,4 +243,5 @@ input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; margin:
 /* ---------- легенда статусов ---------- */
 .legend { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-3); font-size: var(--fs-small); color: var(--c-muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-top { margin: 0 0 var(--sp-3); }
 .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(17, 17, 17, 0.1); }

@@ -70,9 +70,10 @@ class TurnaroundController {
     @GetMapping
     @Operation(summary = "Получить список оборотов",
             description = """
-                    Возвращает обороты, доступные текущему пользователю: супервайзер видит все, техник — назначенные ему.
+                    Возвращает обороты, доступные текущему пользователю: супервайзер видит все, техник только назначенные ему.
                     Фильтры: дата или диапазон до 92 дней, статусы, авиакомпания, борт, тип ВС, номер рейса, диапазон стоянок
-                    и только обороты с проблемами или фактическим отставанием. Список постраничный (page от 1, size 1–100,
+                    и только обороты с проблемами или фактическим отставанием. Сортировка: sort (flight, aircraft, stand, technician,
+                    sta, std, onBlock, progress, status) и direction (asc или desc), по умолчанию по STA. Список постраничный (page от 1, size 1–100,
                     по умолчанию 1 и 50). Ответ содержит total, summary (problems и delayed; закрытые и отменённые
                     не включаются в delayed), операции и разрешённые для текущего пользователя allowedActions.
                     """)
@@ -91,8 +92,17 @@ class TurnaroundController {
             @RequestParam(required = false) String standFrom,
             @RequestParam(required = false) String standTo,
             @RequestParam(defaultValue = "false") boolean onlyIssues,
+            @RequestParam(required = false) String sort,
+            @RequestParam(defaultValue = "asc") String direction,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "50") int size) {
+        if (sort != null && !TurnaroundQueries.SORT_COLUMNS.containsKey(sort)) {
+            throw ApiException.validation("sort", sort,
+                    "Сортировка возможна по " + String.join(", ", new java.util.TreeSet<>(TurnaroundQueries.SORT_COLUMNS.keySet())));
+        }
+        if (!direction.equals("asc") && !direction.equals("desc")) {
+            throw ApiException.validation("direction", direction, "Направление сортировки: asc или desc");
+        }
         LocalDate[] period = period(dateFrom, dateTo, date);
         validateStatuses(status);
         validatePositive("airlineId", airlineId);
@@ -111,7 +121,7 @@ class TurnaroundController {
         TurnaroundQueries.Page result = queries.find(new TurnaroundQueries.Filter(
                 period[0], period[1], status, airlineId, aircraftId, aircraftTypeId,
                 flightNumber, standFrom, standTo,
-                onlyIssues, onlyTechnician), paging);
+                onlyIssues, onlyTechnician), paging, sort, direction.equals("desc"));
         return Map.of("items", result.items().stream().map(item -> withOperationActions(item, user)).toList(),
                 "total", result.total(), "summary", result.summary());
     }

@@ -22,8 +22,8 @@ export function operationDialog(operation, turnaround, delayCodes = []) {
             <span>Код задержки</span>
             <select class="select" name="delayCodeId">
                 <option value="">Выберите код</option>
-                ${delayCodes.map((code) => `<option value="${code.id}" ${code.id === operation.delayCode?.id ? 'selected' : ''}>
-                    ${escapeHtml(code.code)}${code.name ? ` — ${escapeHtml(code.name)}` : ''}
+                ${delayCodes.map((code) => `<option value="${code.id}" ${code.id === (operation.delayCode?.id ?? operation.defaultDelayCodeId) ? 'selected' : ''}>
+                    ${escapeHtml(code.code)} ${escapeHtml(code.name || '')}
                 </option>`).join('')}
             </select>
         </label>
@@ -40,7 +40,7 @@ export function operationDialog(operation, turnaround, delayCodes = []) {
             <dt>Начало</dt><dd>${escapeHtml(time(operation.actualStart) || '—')}</dd>
             <dt>Завершение</dt><dd>${escapeHtml(time(operation.actualEnd) || '—')}</dd>
             <dt>Техник</dt><dd>${escapeHtml(operation.executor?.shortName || turnaround.technician?.shortName || '—')}</dd>
-            <dt>Код задержки</dt><dd>${escapeHtml(operation.delayCode?.code || '—')}</dd>
+            <dt>Код задержки</dt><dd>${escapeHtml(operation.delayCode ? `${operation.delayCode.code} ${operation.delayCode.name}` : 'нет')}</dd>
             <dt>Комментарий</dt><dd>${escapeHtml(operation.comment || '—')}</dd>
         </dl>
         ${delayCodePicker}

@@ -44,18 +44,40 @@ export const OPERATION_STATUS = {
     not_required: 'Не требуется',
 };
 
+// Отставание операции в секундах (ФТ-35): невыполненная считается по текущему времени,
+// выполненная по времени окончания. Считаем в секундах, чтобы цвет менялся сразу, а не через минуту.
+export function lagSeconds(op, nowIso) {
+    if (op.status === 'not_required' || !op.plannedEnd) {
+        return 0;
+    }
+    const end = op.status === 'done' ? op.actualEnd : nowIso;
+    return end ? Math.max(0, (new Date(end) - new Date(op.plannedEnd)) / 1000) : 0;
+}
+
+// Отставание для подписи «+N мин»: неполная минута считается за минуту.
+export function lagMinutes(op, nowIso) {
+    return Math.ceil(lagSeconds(op, nowIso) / 60);
+}
+
+// Прошло минут с начала операции (для «17 / 20»).
+export function elapsedMinutes(op, nowIso) {
+    if (!op.actualStart) {
+        return 0;
+    }
+    return Math.max(0, Math.floor((new Date(op.actualEnd || nowIso) - new Date(op.actualStart)) / 60000));
+}
+
 // Класс цвета ячейки операции по таблице 3 ЧТЗ: статус и отставание.
 export function operationClass(op, nowIso) {
-    if (op.status === 'done' || op.status === 'in_progress') {
-        const end = op.status === 'done' ? op.actualEnd : nowIso;
-        const lag = end && op.plannedEnd ? minutesBetween(op.plannedEnd, end) : 0;
-        if (lag > 10) {
-            return 'st-late_critical';
-        }
-        if (lag > 0) {
-            return 'st-late';
-        }
-        return op.status === 'done' ? 'st-done' : 'st-in_progress';
+    if (op.status === 'problem' || op.status === 'not_required') {
+        return `st-${op.status}`;
+    }
+    const lag = lagSeconds(op, nowIso);
+    if (lag > 600) {
+        return 'st-late_critical';
+    }
+    if (lag > 0) {
+        return 'st-late';
     }
     return `st-${op.status}`;
 }

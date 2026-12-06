@@ -21,6 +21,10 @@ public final class OperationTransitions {
             new Transition("in_progress", "not_started", OperationAction.REVERT),
             new Transition("done", "in_progress", OperationAction.REVERT));
 
+    private static final java.util.Map<String, String> STATUS_NAMES = java.util.Map.of(
+            "not_started", "Не начата", "in_progress", "В работе", "problem", "Проблема",
+            "done", "Выполнена", "not_required", "Не требуется");
+
     private OperationTransitions() {
     }
 
@@ -33,7 +37,11 @@ public final class OperationTransitions {
                 .map(Transition::action)
                 .findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, OpsErrors.INVALID_TRANSITION,
-                        "Недопустимый переход статуса операции"));
+                        status.equals(request.status())
+                                ? "Операция уже в статусе «" + STATUS_NAMES.getOrDefault(status, status)
+                                        + "», её изменил другой пользователь. Экран обновлён"
+                                : "Из статуса «" + STATUS_NAMES.getOrDefault(status, status)
+                                        + "» так перевести операцию нельзя. Экран обновлён"));
     }
 
     static List<String> allowedActions(String status, boolean mandatory, boolean waitingForPredecessors,

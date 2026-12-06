@@ -42,9 +42,12 @@
     const form = document.getElementById('filters');
 
     // фильтры можно передать в адресе: /log/index.html?turnaroundId=5812&from=2026-10-27&to=2026-10-28
+    // из списка пользователей приходит ?userId=7: тогда показываем действия сотрудника за неделю
     const query = new URLSearchParams(location.search);
-    form.from.value = query.get('from') || today();
-    form.to.value = query.get('to') || form.from.value;
+    const weekAgo = new Date(Date.now() - 6 * 24 * 3600 * 1000);
+    const weekAgoIso = `${weekAgo.getFullYear()}-${String(weekAgo.getMonth() + 1).padStart(2, '0')}-${String(weekAgo.getDate()).padStart(2, '0')}`;
+    form.from.value = query.get('from') || (query.get('userId') ? weekAgoIso : today());
+    form.to.value = query.get('to') || (query.get('userId') ? today() : form.from.value);
     form.turnaroundId.value = query.get('turnaroundId') || '';
     form.actionType.insertAdjacentHTML('beforeend',
         Object.entries(ACTION_TYPES).map(([code, name]) => `<option value="${code}">${escapeHtml(name)}</option>`).join(''));
@@ -53,13 +56,15 @@
     if (!can(me, 'log.read_all')) {
         document.getElementById('userFilter').remove();
     } else {
-        api.get('/users', { size: 100 }).then(({ items }) => {
+        try {
+            const { items } = await api.get('/users', { size: 100 });
             form.userId.insertAdjacentHTML('beforeend', items.map((u) =>
                 `<option value="${u.id}">${escapeHtml(u.shortName ?? u.login)} (${escapeHtml(u.login)})</option>`).join(''));
-        }).catch(() => {
+            form.userId.value = query.get('userId') || '';
+        } catch (e) {
             form.userId.disabled = true;
-            form.userId.title = 'Список появится вместе с GET /users (команда «Авторизация»)';
-        });
+            showError(page, e);
+        }
     }
 
     async function load(pageNo = 1) {

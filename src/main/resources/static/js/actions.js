@@ -74,13 +74,13 @@ export const TURNAROUND_ACTIONS = {
         confirm: { title: 'Подтвердить отправление ВС?', ok: 'Отправление ВС' },
     },
     cancel: {
-        label: 'Отмена',
+        label: 'Отменить оборот',
         body: { status: 'cancelled' },
         needsReason: true,
         confirm: { title: 'Отменить оборот?', ok: 'Отменить' },
     },
     cancelled: {
-        label: 'Отмена',
+        label: 'Отменить оборот',
         body: { status: 'cancelled' },
         needsReason: true,
         confirm: { title: 'Отменить оборот?', ok: 'Отменить' },
@@ -94,13 +94,13 @@ function enrichActionError(err) {
     if (err.code === 'INVALID_TRANSITION') {
         err.message = err.message && err.message !== 'Ошибка 409'
             ? err.message
-            : 'Нельзя сменить статус: переход не разрешён (INVALID_TRANSITION)';
+            : 'Статус уже изменился, обновите страницу';
     } else if (err.code === 'MANDATORY_NOT_DONE') {
         const ops = (err.details || [])
             .map((d) => d.message || d.field)
             .filter(Boolean)
             .join(', ');
-        const base = 'Нельзя подтвердить готовность: не выполнены обязательные операции (MANDATORY_NOT_DONE)';
+        const base = 'Нельзя подтвердить готовность: не выполнены обязательные операции';
         err.message = ops ? `${base}: ${ops}` : (err.message && !err.message.startsWith('Ошибка') ? err.message : base);
     } else if (err.code === 'PREDECESSORS_NOT_DONE') {
         const ops = (err.details || [])
@@ -109,16 +109,16 @@ function enrichActionError(err) {
             .join('; ');
         err.message = err.message && !err.message.startsWith('Ошибка')
             ? err.message
-            : (ops ? `Сначала завершите предшественников (PREDECESSORS_NOT_DONE): ${ops}`
-                : 'Сначала завершите предшествующие операции (PREDECESSORS_NOT_DONE)');
+            : (ops ? `Сначала завершите: ${ops}`
+                : 'Сначала завершите предшествующие операции');
     } else if (err.code === 'DELAY_CODE_REQUIRED') {
         err.message = err.message && !err.message.startsWith('Ошибка')
             ? err.message
-            : 'Укажите код задержки при отставании больше 10 минут (DELAY_CODE_REQUIRED)';
+            : 'Укажите код задержки: отставание больше 10 минут';
     } else if (err.code === 'COMMENT_REQUIRED') {
         err.message = err.message && !err.message.startsWith('Ошибка')
             ? err.message
-            : 'Укажите комментарий (COMMENT_REQUIRED)';
+            : 'Укажите комментарий';
     }
     return err;
 }
@@ -191,6 +191,7 @@ export function delayCodeDialog({
     title = 'Код задержки',
     text = 'Отставание больше 10 минут. Выберите код задержки.',
     codes = [],
+    selected = null,
     ok = 'Завершить',
     cancel = 'Отмена',
     touch = true,
@@ -205,7 +206,7 @@ export function delayCodeDialog({
                 <span>Код задержки</span>
                 <select class="select" name="delayCodeId">
                     <option value="">Выберите код</option>
-                    ${codes.map((c) => `<option value="${c.id}">${escapeHtml(c.code)}${c.name ? ` — ${escapeHtml(c.name)}` : ''}</option>`).join('')}
+                    ${codes.map((c) => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${escapeHtml(c.code)} ${escapeHtml(c.name || '')}</option>`).join('')}
                 </select>
             </label>
             <div class="actions">
@@ -335,7 +336,9 @@ export async function runOperationAction({
             }
             const delayCodeId = await delayCodeDialog({
                 title: confirmText ? `Завершить: ${confirmText}` : 'Код задержки',
+                text: 'Отставание больше 10 минут. Код подставлен по операции, при другой причине выберите другой.',
                 codes,
+                selected: operation.defaultDelayCodeId ?? null,
                 touch,
             });
             if (!delayCodeId) {

@@ -108,6 +108,44 @@ class TurnaroundApiTest extends IntegrationTest {
     }
 
     @Test
+    void allowsNextTurnaroundOfSameAircraftLaterAndRejectsOverlap() throws Exception {
+        int aircraft = data.aircraft("RA-73725");
+        int technician = data.userId("tech07");
+        LocalDateTime arrivalAt = futureArrival();
+        long[] first = flights(arrivalAt);
+        mvc.perform(post("/api/v1/turnarounds").contentType(MediaType.APPLICATION_JSON)
+                        .content(request(first[0], first[1], aircraft, data.stand(), technician)))
+                .andExpect(status().isCreated());
+
+        long[] overlapping = flights(arrivalAt.plusMinutes(30));
+        mvc.perform(post("/api/v1/turnarounds").contentType(MediaType.APPLICATION_JSON)
+                        .content(request(overlapping[0], overlapping[1], aircraft, data.stand(), technician)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code", is("AIRCRAFT_BUSY")))
+                .andExpect(jsonPath("$.error.message", org.hamcrest.Matchers.containsString("в это время занят оборотом")));
+
+        long[] next = flights(arrivalAt.plusHours(4));
+        mvc.perform(post("/api/v1/turnarounds").contentType(MediaType.APPLICATION_JSON)
+                        .content(request(next[0], next[1], aircraft, data.stand(), technician)))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void rejectsArrivalInThePast() throws Exception {
+        long[] past = flights(LocalDateTime.now().withNano(0).minusHours(3));
+        mvc.perform(post("/api/v1/turnarounds").contentType(MediaType.APPLICATION_JSON)
+                        .content(request(past[0], past[1], data.aircraft("RA-73725"), data.stand(), data.userId("tech07"))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code", is("TIME_ORDER")))
+                .andExpect(jsonPath("$.error.details[0].field", is("arrFlightId")));
+
+        long[] justLanded = flights(LocalDateTime.now().withNano(0).minusMinutes(20));
+        mvc.perform(post("/api/v1/turnarounds").contentType(MediaType.APPLICATION_JSON)
+                        .content(request(justLanded[0], justLanded[1], data.aircraft("RA-89041"), data.stand(), data.userId("tech07"))))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
     void rejectsDepartureBeforeArrivalAndInactiveAircraft() throws Exception {
         int technician = data.userId("tech07");
         LocalDateTime arrivalAt = futureArrival();
@@ -169,7 +207,10 @@ class TurnaroundApiTest extends IntegrationTest {
     }
 
     private long[] flights() {
-        LocalDateTime arrivalAt = futureArrival();
+        return flights(futureArrival());
+    }
+
+    private long[] flights(LocalDateTime arrivalAt) {
         return new long[]{
                 data.flight("KGD", "SVO", arrivalAt.minusHours(2), arrivalAt),
                 data.flight("SVO", "LED", arrivalAt.plusMinutes(70), arrivalAt.plusMinutes(155)),

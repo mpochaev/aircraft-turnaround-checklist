@@ -87,14 +87,7 @@
         <button class="btn btn-primary">Показать</button>
         <span class="muted small" id="updated"></span>
     </form>
-    <div class="table-wrap">
-        <table class="table compact" id="turnaroundTable">
-            <thead id="head"></thead>
-            <tbody id="rows"></tbody>
-        </table>
-    </div>
-    <div id="pager"></div>
-    <div class="legend">
+    <div class="legend legend-top">
         <span><i class="st-not_started"></i> не начата</span>
         <span><i class="st-in_progress"></i> в работе</span>
         <span><i class="st-done"></i> выполнена в срок</span>
@@ -103,11 +96,20 @@
         <span><i class="st-problem"></i> проблема</span>
         <span><i class="st-not_required"></i> не требуется</span>
     </div>
+    <div class="table-wrap">
+        <table class="table compact" id="turnaroundTable">
+            <thead id="head"></thead>
+            <tbody id="rows"></tbody>
+        </table>
+    </div>
+    <div id="pager"></div>
 </main>
 <script type="module">
     import { startPage, showError, every } from '/js/layout.js';
     import { api } from '/js/api.js';
-    import { time, today, localIso, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, escapeHtml } from '/js/format.js';
+    import {
+        time, today, localIso, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, lagMinutes, elapsedMinutes, escapeHtml,
+    } from '/js/format.js';
     import { refSelect, pager } from '/js/ui.js';
     import { renderActionButtons, runOperationAction, runTurnaroundAction } from '/js/actions.js';
     import { operationDialog, technicianDialog } from '/supervisor/dialogs.js';
@@ -131,6 +133,8 @@
         operations: [],
         selectedOperations: saved?.selectedOperations ?? null,
         requestId: 0,
+        sort: saved?.sort || '',
+        direction: saved?.direction || 'asc',
     };
     let techniciansPromise;
     let delayCodesPromise;
@@ -149,6 +153,8 @@
             ...values,
             onlyIssues: form.onlyIssues.checked,
             selectedOperations: state.selectedOperations,
+            sort: state.sort,
+            direction: state.direction,
         }));
     }
 
@@ -181,16 +187,21 @@
     function renderHead() {
         const selected = new Set(selectedOperationCodes());
         const columns = state.operations.filter((operation) => selected.has(operation.code));
+        const sortable = (field, title) => {
+            const mark = state.sort === field ? (state.direction === 'asc' ? ' ↑' : ' ↓') : '';
+            return `<th><button type="button" class="th-sort" data-sort="${field}">${title}${mark}</button></th>`;
+        };
         head.innerHTML = `<tr>
-            <th>Оборот</th><th>Маршруты</th><th>Борт / тип</th><th>Ст.</th><th>Техник</th>
-            <th>STA</th><th>STD</th><th>Пост.</th>
+            ${sortable('flight', 'Оборот')}<th>Маршруты</th>${sortable('aircraft', 'Борт / тип')}${sortable('stand', 'Ст.')}
+            ${sortable('technician', 'Техник')}${sortable('sta', 'STA')}${sortable('std', 'STD')}${sortable('onBlock', 'Пост.')}
             ${columns.map((operation) => `<th class="operation-column" title="${escapeHtml(`${operation.name} (${operation.code})`)}">${escapeHtml(operation.code)}</th>`).join('')}
-            <th class="progress-column">Прогресс</th><th class="status-column">Статус</th>
+            <th class="progress-column"><button type="button" class="th-sort" data-sort="progress">Прогресс${state.sort === 'progress' ? (state.direction === 'asc' ? ' ↑' : ' ↓') : ''}</button></th>
+            <th class="status-column"><button type="button" class="th-sort" data-sort="status">Статус${state.sort === 'status' ? (state.direction === 'asc' ? ' ↑' : ' ↓') : ''}</button></th>
         </tr>`;
         return columns;
     }
 
-    function operationText(operation) {
+    function operationText(operation, now = localIso()) {
         if (!operation) {
             return '—';
         }
@@ -200,14 +211,31 @@
         if (operation.status === 'not_required') {
             return '—';
         }
+        const lag = lagMinutes(operation, now);
+        const plus = lag > 0 ? ` +${lag}` : '';
         if (operation.status === 'in_progress') {
-            return `${operation.elapsedMin || 0} / ${operation.durationMin ?? '—'}`;
+            return `${elapsedMinutes(operation, now)} / ${operation.durationMin ?? '?'}${plus}`;
         }
         if (operation.status === 'done') {
-            const delay = operation.delayMin > 0 ? ` +${operation.delayMin}` : '';
-            return `${time(operation.actualEnd) || OPERATION_STATUS.done}${delay}`;
+            return `${time(operation.actualEnd) || OPERATION_STATUS.done}${plus}`;
         }
-        return time(operation.plannedStart) || OPERATION_STATUS[operation.status] || '—';
+        return `${time(operation.plannedStart) || OPERATION_STATUS[operation.status]}${plus}`;
+    }
+
+    // Цвет и время в ячейках пересчитываются каждые 5 секунд без запроса к серверу (НФТ: отставание видно за 15 с)
+    function refreshCells() {
+        const now = localIso();
+        rows.querySelectorAll('tr[data-id]').forEach((tr) => {
+            const turnaround = state.items.find((item) => String(item.id) === tr.dataset.id);
+            tr.querySelectorAll('td[data-operation-id]').forEach((cell) => {
+                const operation = turnaround?.operations.find((item) => String(item.id) === cell.dataset.operationId);
+                if (!operation) {
+                    return;
+                }
+                cell.className = `${operationClass(operation, now)} center nowrap operation-cell`;
+                cell.firstChild.textContent = operationText(operation, now);
+            });
+        });
     }
 
     function operationTip(operation, turnaround) {
@@ -215,8 +243,8 @@
             `${operation.name} · ${OPERATION_STATUS[operation.status] || operation.status}`,
             `План: ${time(operation.plannedStart)}–${time(operation.plannedEnd)}`,
             `Факт: ${time(operation.actualStart) || '—'}–${time(operation.actualEnd) || '—'}`,
-            `Отставание: ${operation.delayMin || 0} мин`,
-            `Код задержки: ${operation.delayCode?.code || '—'}`,
+            `Отставание: ${lagMinutes(operation, localIso())} мин`,
+            `Код задержки: ${operation.delayCode ? `${operation.delayCode.code} ${operation.delayCode.name}` : 'нет'}`,
             `Исполнитель: ${operation.executor?.shortName || turnaround.technician?.shortName || '—'}`,
             `Комментарий: ${operation.comment || '—'}`,
         ];
@@ -225,9 +253,9 @@
 
     function renderOperationCell(operation, turnaround) {
         const css = operation ? operationClass(operation, localIso()) : 'st-not_started';
+        const code = operation?.delayCode?.code ? `<br><small>код ${escapeHtml(operation.delayCode.code)}</small>` : '';
         return `<td class="${css} center nowrap operation-cell" ${operation ? `data-operation-id="${operation.id}"` : ''}
-            data-tip="${operation ? operationTip(operation, turnaround) : ''}">
-            ${escapeHtml(operationText(operation))}</td>`;
+            data-tip="${operation ? operationTip(operation, turnaround) : ''}">${escapeHtml(operationText(operation))}${code}</td>`;
     }
 
     function renderStatus(turnaround) {
@@ -337,6 +365,7 @@
             await load(false);
         } catch (error) {
             showError(page, error);
+            await load(false);   // экран мог устареть: операцию уже изменил другой пользователь
         }
     }
 
@@ -376,6 +405,8 @@
         const params = {
             ...Object.fromEntries(FIELDS.map((name) => [name, form[name].value.trim()])),
             onlyIssues: form.onlyIssues.checked,
+            sort: state.sort,
+            direction: state.sort ? state.direction : '',
             page: state.page,
             size: PAGE_SIZE,
         };
@@ -410,7 +441,7 @@
     try {
         const [, , , operations] = await Promise.all([
             refSelect(form.airlineId, 'airlines',
-                { label: (r) => `${r.iataCode} — ${r.name}`, selected: saved?.airlineId || '' }),
+                { label: (r) => `${r.iataCode} ${r.name}`, selected: saved?.airlineId || '' }),
             refSelect(form.aircraftTypeId, 'aircraft-types', { label: (r) => r.code, selected: saved?.aircraftTypeId || '' }),
             refSelect(form.aircraftId, 'aircraft', { label: (r) => r.tailNumber, selected: saved?.aircraftId || '' }),
             loadAll('operations'),
@@ -452,6 +483,27 @@
         render({ items: state.items, total: state.total, summary: state.summary });
     });
 
+    // сортировка по столбцу: по возрастанию, по убыванию, снова по STA
+    head.addEventListener('click', (event) => {
+        const button = event.target.closest('button[data-sort]');
+        if (!button) {
+            return;
+        }
+        const field = button.dataset.sort;
+        if (state.sort !== field) {
+            state.sort = field;
+            state.direction = 'asc';
+        } else if (state.direction === 'asc') {
+            state.direction = 'desc';
+        } else {
+            state.sort = '';
+            state.direction = 'asc';
+        }
+        state.page = 1;
+        persistFilters();
+        load(false);
+    });
+
     rows.addEventListener('click', async (event) => {
         const actionButton = event.target.closest('button[data-turnaround-id][data-action], button[data-change-technician]');
         if (actionButton) {
@@ -480,6 +532,7 @@
         load(!first);
         first = false;
     });
+    setInterval(refreshCells, 5000);
 </script>
 </body>
 </html>

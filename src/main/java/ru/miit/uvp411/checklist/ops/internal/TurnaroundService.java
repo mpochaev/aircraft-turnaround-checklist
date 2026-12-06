@@ -24,6 +24,15 @@ import ru.miit.uvp411.checklist.shared.security.CurrentUser;
 @Service
 public class TurnaroundService {
 
+    /** Оборот можно завести на борт, который уже сел, но не позже чем через час после STA. */
+    static final int PAST_ARRIVAL_HOURS = 1;
+    private static final java.time.format.DateTimeFormatter TIME =
+            java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm");
+    private static final java.time.format.DateTimeFormatter HOURS =
+            java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+    private static final Map<String, String> STATUS_NAMES = Map.of(
+            "planned", "запланирован", "in_service", "обслуживание", "ready", "готов к вылету");
+
     private final TurnaroundQueries queries;
     private final RefApi refApi;
     private final PlanCalculator planCalculator;
@@ -67,10 +76,27 @@ public class TurnaroundService {
             throw unprocessable(OpsErrors.TIME_ORDER, "Вылет должен быть позже прилёта", "depFlightId");
         }
 
-        if (queries.aircraftBusy(request.aircraftId()) || queries.standBusy(request.standId())) {
-            throw conflict(OpsErrors.AIRCRAFT_BUSY, "Борт или стоянка заняты другим оборотом",
-                    "aircraftId", "standId");
+        LocalDateTime now = queries.now();
+        if (arrivalAt.isBefore(now.minusHours(PAST_ARRIVAL_HOURS))) {
+            throw unprocessable(OpsErrors.TIME_ORDER,
+                    "Время прилёта уже прошло. Оборот можно создать не позже чем через час после прилёта",
+                    "arrFlightId");
         }
+        if (!departureAt.isAfter(now)) {
+            throw unprocessable(OpsErrors.TIME_ORDER, "Время вылета уже прошло", "depFlightId");
+        }
+
+        queries.busyBy(request.aircraftId(), request.standId(), arrivalAt, departureAt).ifPresent(other -> {
+            boolean sameAircraft = Boolean.TRUE.equals(other.get("sameAircraft"));
+            String what = sameAircraft ? "Борт " + other.get("tailNumber") : "Стоянка " + other.get("stand");
+            LocalDateTime sta = (LocalDateTime) other.get("sta");
+            LocalDateTime std = (LocalDateTime) other.get("std");
+            String until = sta.toLocalDate().equals(std.toLocalDate()) ? HOURS.format(std) : TIME.format(std);
+            String message = "%s в это время занят%s оборотом %s / %s (%s–%s, %s)".formatted(
+                    what, sameAircraft ? "" : "а", other.get("arrCode"), other.get("depNumber"),
+                    TIME.format(sta), until, STATUS_NAMES.get((String) other.get("status")));
+            throw conflict(OpsErrors.AIRCRAFT_BUSY, message, sameAircraft ? "aircraftId" : "standId");
+        });
 
         List<Map<String, Object>> activeNorms = refApi.activeNorms((String) aircraftType.get("code"));
         if (activeNorms.isEmpty()) {
