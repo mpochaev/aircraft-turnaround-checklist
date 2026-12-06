@@ -17,7 +17,7 @@ import ru.miit.uvp411.checklist.log.internal.MetricsQueries;
 import ru.miit.uvp411.checklist.shared.error.ApiError;
 import ru.miit.uvp411.checklist.shared.error.ApiException;
 
-/** Показатели для экрана «История», раздел 8.2 спецификации API (ФТ-44, сценарий 51). */
+/** Показатели для экрана «История», раздел 8.2 спецификации API (ФТ-44, сценарий 55). */
 @RestController
 @RequestMapping("/api/v1/metrics")
 class MetricsController {

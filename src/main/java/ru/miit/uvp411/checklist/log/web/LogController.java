@@ -22,7 +22,7 @@ import ru.miit.uvp411.checklist.shared.web.Paging;
 
 /**
  * Журнал действий, раздел 8.1 спецификации API.
- * Без права log.read_all пользователь видит только свои записи, а чужой userId даёт 403 (ФТ-42, сценарий 48).
+ * Без права log.read_all пользователь видит только свои записи, а чужой userId даёт 403 (ФТ-42, сценарий 52).
  */
 @RestController
 @RequestMapping("/api/v1/log")
