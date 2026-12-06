@@ -29,7 +29,7 @@ const dictionaries = {
     },
     'operations': {
         title: 'Наземные операции',
-        fields: [['code', 'Код', 20], ['name', 'Название', 100]]
+        fields: [['code', 'Код', 20], ['name', 'Название', 100], ['defaultDelayCodeId', 'Код задержки', 'delay-codes']]
     },
     'operation-norms': {
         title: 'Нормативы операций',
@@ -172,6 +172,7 @@ function cellValue(record, field) {
     if (field === 'airportId') return record.airport;
     if (field === 'aircraftTypeId') return record.aircraftType;
     if (field === 'airlineId') return record.airline;
+    if (field === 'defaultDelayCodeId') return record.defaultDelayCode || '';
     if (typeof record[field] === 'boolean') return record[field] ? 'да' : 'нет';
     if (record[field] == null) return '';
 
@@ -198,7 +199,7 @@ function renderTable() {
         cell.scope = 'col';
 
         const field = column[0];
-        const names = { airportId: 'airport', aircraftTypeId: 'aircraftType', airlineId: 'airline' };
+        const names = { airportId: 'airport', aircraftTypeId: 'aircraftType', airlineId: 'airline', defaultDelayCodeId: 'defaultDelayCode' };
         const sort = names[field] || field;
         cell.textContent = column[1];
 
@@ -370,14 +371,14 @@ async function createInput(field, record, session) {
         if (!input.multiple) {
             const options = await loadAll(type, { isActive: 'all' });
             if (session !== editorVersion || !element('editor').open) return null;
-            input.add(new Option('Выберите…', ''));
+            input.add(new Option(name === 'defaultDelayCodeId' ? 'Нет' : 'Выберите…', ''));
             for (const option of options) {
                 if (!option.isActive && (!record || option.id !== record[name])) continue;
                 let title = recordLabel(option);
                 if (!option.isActive) title += ' (неактивна)';
                 input.add(new Option(title, option.id));
             }
-            if (record) input.value = String(record[name]);
+            if (record) input.value = record[name] == null ? '' : String(record[name]);
             else if (name === 'aircraftTypeId') input.value = element('aircraft-type').value;
             else input.value = '';
         }
@@ -392,6 +393,10 @@ async function createInput(field, record, session) {
             input.step = 1;
         } else {
             input.maxLength = type;
+        }
+        if (name === 'tailNumber') {
+            input.placeholder = 'RA-12345';
+            input.title = 'RA- и 5 цифр, можно ввести только цифры';
         }
         input.value = record ? record[name] : '';
     }
@@ -431,7 +436,7 @@ async function openEditor(record = null) {
             if (field[2] === 'multiple') {
                 const hint = document.createElement('span');
                 hint.className = 'muted small';
-                hint.textContent = 'Без выбора - после постановки ВС. Ctrl / Cmd - выбрать несколько.';
+                hint.textContent = 'Без выбора: после постановки ВС. Ctrl или Cmd: выбрать несколько.';
                 wrapper.append(hint);
             }
 

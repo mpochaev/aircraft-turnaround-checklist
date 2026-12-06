@@ -79,6 +79,7 @@ public class TurnaroundQueries {
                            'delayMin', """ + OPERATION_LAG + """
                            ,
                            'hasDelayCode', e.delay_code_id is not null,
+                           'defaultDelayCodeId', o.default_delay_code_id,
                            'delayCode', case when dc.id is null then null
                                else jsonb_build_object('id', dc.id, 'code', dc.code, 'name', dc.name) end,
                            'executor', case when eu.id is null then null else jsonb_build_object('id', eu.id,
@@ -141,7 +142,26 @@ public class TurnaroundQueries {
     public record Page(List<Map<String, Object>> items, long total, Map<String, Object> summary) {
     }
 
+    /** Столбцы, по которым можно сортировать список оборотов (параметр sort). */
+    public static final Map<String, String> SORT_COLUMNS = Map.of(
+            "flight", "aa.iata_code, fa.flight_number",
+            "aircraft", "ac.tail_number",
+            "stand", "s.code",
+            "technician", "u.last_name",
+            "sta", "fa.sta",
+            "std", "fd.std",
+            "onBlock", "t.on_block_at",
+            "progress", "coalesce(p.mandatory_done, 0)",
+            "status", "array_position(array['in_service','ready','planned','closed','cancelled'], t.status)");
+
     public Page find(Filter filter, Paging paging) {
+        return find(filter, paging, null, false);
+    }
+
+    public Page find(Filter filter, Paging paging, String sort, boolean desc) {
+        String order = sort == null ? "fa.sta, t.id"
+                : SORT_COLUMNS.get(sort).replace(",", desc ? " desc," : ",")
+                        + (desc ? " desc nulls last" : " nulls last") + ", fa.sta, t.id";
         List<String> conditions = new ArrayList<>();
         conditions.add("fa.sta >= :from and fa.sta < :until");
         if (filter.statuses() != null) {
@@ -186,10 +206,8 @@ public class TurnaroundQueries {
                 """ + FROM + where;
         Map<String, Object> summaryRow = Rows.clean(bind(jdbc.sql(summarySql), filter)
                 .query().singleRow());
-        List<Map<String, Object>> items = Rows.clean(bind(jdbc.sql(BASE + where + "\n" + """
-                        order by fa.sta, t.id
-                        limit :size offset :offset
-                        """), filter)
+        List<Map<String, Object>> items = Rows.clean(bind(jdbc.sql(BASE + where
+                        + "\norder by " + order + "\nlimit :size offset :offset"), filter)
                 .param("size", paging.size())
                 .param("offset", paging.offset())
                 .query().listOfRows());
@@ -347,7 +365,8 @@ public class TurnaroundQueries {
                                e.actual_start as "actualStart", e.actual_end as "actualEnd",
                                case when u.id is not null then jsonb_build_object('id', u.id, 'shortName',
                                    u.last_name || ' ' || left(u.first_name, 1) || '.') end as executor,
-                               dc.code as "delayCode", e.comment,
+                               dc.code as "delayCode", dc.name as "delayCodeName",
+                               o.default_delay_code_id as "defaultDelayCodeId", e.comment,
                         """ + OperationQueries.WAITS_FOR + """
                                ,
                                case when e.actual_start is null then 0 else greatest(0,
@@ -399,20 +418,38 @@ public class TurnaroundQueries {
                 .param("id", technicianId).query(Boolean.class).list().stream().findFirst();
     }
 
-    boolean aircraftBusy(int aircraftId) {
-        return Boolean.TRUE.equals(jdbc.sql("""
-                        select exists (select 1 from ops.turnaround
-                                       where aircraft_id = :id and status in ('in_service', 'ready'))
+    /**
+     * Оборот того же борта или той же стоянки, который пересекается по времени с новым (ФТ-26).
+     * Запланированный занимает интервал STA–STD. Оборот в обслуживании или готовый занимает
+     * борт и стоянку до отправления, поэтому его конец не раньше текущего момента.
+     */
+    Optional<Map<String, Object>> busyBy(int aircraftId, int standId, LocalDateTime sta, LocalDateTime std) {
+        return Rows.clean(jdbc.sql("""
+                        select t.status, ac.tail_number as "tailNumber", s.code as stand,
+                               aa.iata_code || ' ' || fa.flight_number || coalesce(fa.letter, '') as "arrCode",
+                               fd.flight_number || coalesce(fd.letter, '') as "depNumber",
+                               fa.sta, fd.std, t.aircraft_id = :aircraft as "sameAircraft"
+                        from ops.turnaround t
+                        join ops.flight fa on fa.id = t.arr_flight_id
+                        join ops.flight fd on fd.id = t.dep_flight_id
+                        join ref.airline aa on aa.id = fa.airline_id
+                        join ref.aircraft ac on ac.id = t.aircraft_id
+                        join ref.stand s on s.id = t.stand_id
+                        where (t.aircraft_id = :aircraft or t.stand_id = :stand)
+                          and t.status in ('planned', 'in_service', 'ready')
+                          and fa.sta < :std
+                          and :sta < case when t.status = 'planned' then fd.std
+                                          else greatest(fd.std, localtimestamp) end
+                        order by fa.sta
+                        limit 1
                         """)
-                .param("id", aircraftId).query(Boolean.class).single());
+                .param("aircraft", aircraftId).param("stand", standId)
+                .param("sta", sta).param("std", std)
+                .query().listOfRows()).stream().findFirst();
     }
 
-    boolean standBusy(int standId) {
-        return Boolean.TRUE.equals(jdbc.sql("""
-                        select exists (select 1 from ops.turnaround
-                                       where stand_id = :id and status in ('in_service', 'ready'))
-                        """)
-                .param("id", standId).query(Boolean.class).single());
+    LocalDateTime now() {
+        return jdbc.sql("select localtimestamp").query(LocalDateTime.class).single();
     }
 
     long insertTurnaround(TurnaroundRequest request) {

@@ -47,11 +47,12 @@
         <fieldset><legend>Роли</legend><div id="user-role-choices"></div></fieldset>
         <fieldset id="account-actions" hidden>
             <legend>Учётная запись</legend>
-            <label class="field"><span><input type="checkbox" name="isActive" checked> Учётная запись активна</span></label>
-            <label class="field"><span><input type="checkbox" name="unlock"> Снять блокировку</span></label>
+            <label class="field"><span><input type="checkbox" name="isActive" checked> Учётная запись активна</span>
+                <span class="muted small">Снимите галочку, чтобы отключить сотрудника (деактивация): он не сможет войти, пока его не включат снова.</span></label>
+            <p class="muted small" id="lock-info" hidden></p>
             <label class="field"><span><input type="checkbox" name="resetPassword"> Выдать временный пароль</span></label>
         </fieldset>
-        <div class="page-header"><button class="btn" type="button" data-close>Отмена</button><button class="btn btn-primary">Создать</button></div>
+        <div class="page-header"><button class="btn" type="button" data-close>Отмена</button><button class="btn btn-primary" id="user-submit">Создать</button></div>
     </form>
 </dialog>
 
@@ -59,7 +60,8 @@
     <form id="role-form">
         <h2 id="role-title">Новая роль</h2>
         <label class="field"><span>Код (a–z, _)</span><input name="code" required minlength="3" maxlength="30" pattern="[a-z_]+"></label>
-        <label class="field"><span>Название</span><input name="name" required maxlength="50"></label>
+        <label class="field"><span>Название</span><input name="name" required maxlength="50">
+            <span class="muted small" id="system-role-hint" hidden>Базовую роль переименовать нельзя, права менять можно.</span></label>
         <fieldset><legend>Права</legend><div id="permission-choices"></div></fieldset>
         <div class="page-header"><button class="btn" type="button" data-close>Отмена</button><button class="btn btn-primary">Сохранить</button></div>
     </form>
@@ -74,7 +76,7 @@
 <script type="module">
     import { startPage, showError } from '/js/layout.js';
     import { api } from '/js/api.js';
-    import { escapeHtml } from '/js/format.js';
+    import { escapeHtml, time, date } from '/js/format.js';
     const page = document.querySelector('#page');
     await startPage({ active: 'users' });
     const $ = (s) => document.querySelector(s);
@@ -95,20 +97,34 @@
         if ($('#user-role').value) params.role=$('#user-role').value;
         if ($('#user-active').value) params.isActive=$('#user-active').value;
         const {items}=await api.get('/users',params);
-        $('#users').innerHTML=items.map(u=>'<tr><td>'+escapeHtml(u.login)+'</td><td>'+escapeHtml(u.fullName)+'</td><td>'+u.roles.map(r=>escapeHtml(r.name)).join(', ')+'</td><td>'+(u.isActive?'Активен':'Отключён')+(u.lockedUntil?' · заблокирован':'')+'</td><td><button class="btn" data-edit-user="'+u.id+'">Изменить</button></td></tr>').join('');
+        // отключён: супервайзер деактивировал учётную запись; заблокирован: 5 неверных паролей подряд, блокировка на 15 минут
+        const status=u=>(u.isActive?'Активен':'Отключён супервайзером')
+            +(u.lockedUntil?'<br><b>Заблокирован до '+time(u.lockedUntil)+'</b> <span class="muted small">после неверных паролей</span>':'');
+        $('#users').innerHTML=items.map(u=>'<tr><td>'+escapeHtml(u.login)+'</td><td>'+escapeHtml(u.fullName)+'</td><td>'+u.roles.map(r=>escapeHtml(r.name)).join(', ')+'</td><td>'+status(u)+'</td><td><button class="btn" data-edit-user="'+u.id+'">Изменить</button>'
+            +(u.lockedUntil?' <button class="btn btn-primary" data-unlock="'+u.id+'">Снять блокировку</button>':'')
+            +' <a class="btn" href="/log/index.html?userId='+u.id+'">Журнал</a></td></tr>').join('');
         $('#users').querySelectorAll('[data-edit-user]').forEach(button=>button.addEventListener('click',()=>editUser(items.find(u=>u.id===Number(button.dataset.editUser)))));
+        $('#users').querySelectorAll('[data-unlock]').forEach(button=>button.addEventListener('click',()=>safe(async()=>{
+            button.disabled=true;
+            await api.patch('/users/'+button.dataset.unlock,{unlock:true});
+            await loadUsers();
+        })));
     }
     async function loadRequests() {
         const params={status:$('#request-status').value,page:1,size:100};
         if ($('#request-kind').value) params.kind=$('#request-kind').value;
         const {items,total}=await api.get('/change-requests',params);
         $('#request-count').textContent=$('#request-status').value==='pending' && total?'('+total+')':'';
-        $('#requests').innerHTML=items.map(r=>'<tr><td>'+escapeHtml(r.createdAt)+'</td><td>'+escapeHtml(r.user.fullName)+'</td><td>'+ (r.kind==='personal_data'?'Изменение ФИО':'Сброс пароля')+'</td><td>'+escapeHtml(JSON.stringify(r.currentData||{}))+'</td><td>'+escapeHtml(JSON.stringify(r.newData||{}))+'</td><td>'+escapeHtml(r.reason||'—')+'</td><td>'+(r.status==='pending'?'<button class="btn" data-review="'+r.id+'">Решить</button>':escapeHtml(r.status))+'</td></tr>').join('');
+        const names={lastName:'Фамилия',firstName:'Имя',middleName:'Отчество'};
+        const data=d=>Object.entries(d||{}).filter(([,v])=>v).map(([k,v])=>escapeHtml((names[k]||k)+': '+v)).join('<br>')||'';
+        const statuses={approved:'Подтверждена',rejected:'Отклонена'};
+        $('#requests').innerHTML=items.map(r=>'<tr><td class="nowrap">'+date(r.createdAt)+' '+time(r.createdAt)+'</td><td>'+escapeHtml(r.user.fullName)+'</td><td>'+ (r.kind==='personal_data'?'Изменение ФИО':'Сброс пароля')+'</td><td>'+data(r.currentData)+'</td><td>'+data(r.newData)+'</td><td>'+escapeHtml(r.reason||'')+'</td><td>'+(r.status==='pending'?'<button class="btn" data-review="'+r.id+'">Решить</button>':escapeHtml(statuses[r.status]||r.status))+'</td></tr>').join('')
+            ||'<tr><td colspan="7" class="center muted">Заявок нет</td></tr>';
         $('#requests').querySelectorAll('[data-review]').forEach(button=>button.addEventListener('click',()=>review(items.find(r=>r.id===Number(button.dataset.review)))));
     }
     async function loadPermissions() {
         const ps=await api.get('/permissions');
-        $('#permission-choices').innerHTML=ps.map(p=>'<label class="field"><span><input type="checkbox" value="'+escapeHtml(p.code)+'"> '+escapeHtml(p.code)+' — '+escapeHtml(p.description)+'</span></label>').join('');
+        $('#permission-choices').innerHTML=ps.map(p=>'<label class="field"><span><input type="checkbox" value="'+escapeHtml(p.code)+'"> '+escapeHtml(p.description)+' <span class="muted small">'+escapeHtml(p.code)+'</span>'+'</span></label>').join('');
     }
     document.querySelectorAll('[data-tab]').forEach(button=>button.addEventListener('click',()=>{
         document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b===button));
@@ -120,12 +136,14 @@
     $('#refresh-users').addEventListener('click',()=>safe(loadUsers));
     $('#request-status').addEventListener('change',()=>safe(loadRequests));
     $('#request-kind').addEventListener('change',()=>safe(loadRequests));
-    $('#add-user').addEventListener('click',async()=>{await safe(async()=>{await loadRoles(); $('#user-form').reset(); $('#account-actions').hidden=true; $('#user-form [name=login]').disabled=false; $('#user-title').textContent='Новый сотрудник'; $('#user-form').dataset.id=''; $('#user-dialog').showModal();});});
+    $('#add-user').addEventListener('click',async()=>{await safe(async()=>{await loadRoles(); $('#user-form').reset(); $('#account-actions').hidden=true; $('#user-form [name=login]').disabled=false; $('#user-title').textContent='Новый сотрудник'; $('#user-submit').textContent='Создать'; $('#user-form').dataset.id=''; $('#user-dialog').showModal();});});
     function editUser(u) {
         const f=$('#user-form'); f.reset(); f.dataset.id=u.id; f.login.value=u.login; f.login.disabled=true;
         f.lastName.value=u.lastName||'';f.firstName.value=u.firstName||'';f.middleName.value=u.middleName||'';
-        $('#account-actions').hidden=false; f.isActive.checked=u.isActive; f.unlock.checked=Boolean(u.lockedUntil);
-        $('#user-title').textContent='Изменить сотрудника';
+        $('#account-actions').hidden=false; f.isActive.checked=u.isActive;
+        $('#lock-info').hidden=!u.lockedUntil;
+        $('#lock-info').textContent=u.lockedUntil?'Заблокирован до '+time(u.lockedUntil)+' после неверных паролей. Снять блокировку можно кнопкой в списке.':'';
+        $('#user-title').textContent='Изменить сотрудника'; $('#user-submit').textContent='Сохранить';
         $('#user-role-choices').querySelectorAll('input').forEach(c=>c.checked=u.roles.some(r=>r.id===Number(c.value)));
         $('#user-dialog').showModal();
     }
@@ -137,7 +155,6 @@
             body.roleIds=roleIds;
             body.isActive=f.isActive.checked;
             if(f.resetPassword.checked) body.resetPassword=true;
-            if(f.unlock.checked) body.unlock=true;
             result=await api.patch('/users/'+f.dataset.id,body);
             alertPassword(result.temporaryPassword);
         } else {
@@ -147,11 +164,13 @@
         }
         $('#user-dialog').close(); await loadUsers();
     });});
-    $('#add-role').addEventListener('click',()=>safe(async()=>{await loadPermissions();const f=$('#role-form');f.reset();f.code.disabled=false;f.dataset.id='';$('#role-title').textContent='Новая роль';$('#role-dialog').showModal();}));
-    function editRole(r) { const f=$('#role-form'); f.reset();f.dataset.id=r.id;f.code.value=r.code;f.code.disabled=true;f.name.value=r.name;$('#role-title').textContent='Права роли '+r.name;$('#permission-choices').querySelectorAll('input').forEach(c=>c.checked=r.permissions.includes(c.value));$('#role-dialog').showModal(); }
+    $('#add-role').addEventListener('click',()=>safe(async()=>{await loadPermissions();const f=$('#role-form');f.reset();f.code.disabled=false;f.name.readOnly=false;$('#system-role-hint').hidden=true;f.dataset.id='';$('#role-title').textContent='Новая роль';$('#role-dialog').showModal();}));
+    function editRole(r) { const f=$('#role-form'); f.reset();f.dataset.id=r.id;f.code.value=r.code;f.code.disabled=true;f.name.value=r.name;f.name.readOnly=r.isSystem;$('#system-role-hint').hidden=!r.isSystem;$('#role-title').textContent='Права роли '+r.name;$('#permission-choices').querySelectorAll('input').forEach(c=>c.checked=r.permissions.includes(c.value));$('#role-dialog').showModal(); }
     $('#role-form').addEventListener('submit',e=>{e.preventDefault();safe(async()=>{const f=e.currentTarget,fd=new FormData(f),permissionCodes=[...$('#permission-choices').querySelectorAll('input:checked')].map(c=>c.value);if(f.dataset.id) await api.patch('/roles/'+f.dataset.id,{name:fd.get('name'),permissionCodes});else await api.post('/roles',{code:fd.get('code'),name:fd.get('name'),permissionCodes});f.closest('dialog').close();await loadRoles();});});
-    async function review(r) { $('#review-summary').textContent=r.user.fullName+' — '+(r.kind==='personal_data'?'изменение ФИО':'сброс пароля');const d=$('#review-dialog'),f=$('#review-form');f.reset();d.showModal();f.onsubmit=async e=>{e.preventDefault();const decision=e.submitter.value;await safe(async()=>{const result=await api.patch('/change-requests/'+r.id,{status:decision,comment:new FormData(f).get('comment')||null});alertPassword(result.temporaryPassword);d.close();await loadRequests();});}; }
-    await safe(async()=>{await loadRoles();await loadPermissions();await loadUsers();});
+    async function review(r) { $('#review-summary').textContent=r.user.fullName+': '+(r.kind==='personal_data'?'изменение ФИО':'сброс пароля');const d=$('#review-dialog'),f=$('#review-form');f.reset();d.showModal();f.onsubmit=async e=>{e.preventDefault();const decision=e.submitter.value;await safe(async()=>{const result=await api.patch('/change-requests/'+r.id,{status:decision,comment:new FormData(f).get('comment')||null});alertPassword(result.temporaryPassword);d.close();await loadRequests();});}; }
+    await safe(async()=>{await loadRoles();await loadPermissions();await loadUsers();await loadRequests();});
+    // ссылка из шапки «Заявки» открывает сразу вкладку заявок
+    if(new URLSearchParams(location.search).get('tab')==='requests') document.querySelector('[data-tab="requests"]').click();
 </script>
 </body>
 </html>

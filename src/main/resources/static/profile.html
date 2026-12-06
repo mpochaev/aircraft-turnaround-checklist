@@ -38,16 +38,24 @@
             <div class="page-header"><button class="btn" type="button" id="cancel-name">Отмена</button><button class="btn btn-primary">Отправить заявку</button></div>
         </form>
     </dialog>
+    <dialog id="reset-dialog">
+        <form id="reset-form">
+            <h2>Заявка на сброс пароля</h2>
+            <p class="muted">Супервайзер сбросит пароль, при следующем входе нужно будет задать новый. Если пароль помните, нажмите «Сменить пароль».</p>
+            <label class="field"><span>Причина</span><textarea name="reason" required maxlength="300"></textarea></label>
+            <div class="page-header"><button class="btn" type="button" id="cancel-reset">Отмена</button><button class="btn btn-primary">Отправить заявку</button></div>
+        </form>
+    </dialog>
 </main>
 <script type="module">
     import { startPage, showError } from '/js/layout.js';
     import { api } from '/js/api.js';
-    import { accountManagement } from '/js/auth.js';
+    import { changePassword } from '/js/auth.js';
     import { localIso, escapeHtml } from '/js/format.js';
     import { logRows } from '/js/journal.js';
 
     const me = await startPage({ active: 'profile' });
-    const fio = [me.lastName, me.firstName, me.middleName].filter(Boolean).join(' ') || '—';
+    const fio = [me.lastName, me.firstName, me.middleName].filter(Boolean).join(' ') || 'не указано';
     document.getElementById('me').innerHTML = `
         <tr><td>Логин</td><td>${escapeHtml(me.login)}</td></tr>
         <tr><td>ФИО</td><td>${escapeHtml(fio)}</td></tr>
@@ -60,12 +68,25 @@
     const nameDialog = document.getElementById('name-dialog');
     document.getElementById('request-name').addEventListener('click', () => nameDialog.showModal());
     document.getElementById('cancel-name').addEventListener('click', () => nameDialog.close());
-    document.getElementById('change-password').addEventListener('click', () => accountManagement());
-    document.getElementById('reset-password').addEventListener('click', async () => {
+    const passwordStatus = sessionStorage.getItem('passwordChange');
+    sessionStorage.removeItem('passwordChange');
+    if (passwordStatus === 'success') pending.textContent = 'Пароль изменён';
+    if (passwordStatus === 'error') showError(document.getElementById('page'), new Error('Пароль не изменён, попробуйте ещё раз'));
+    document.getElementById('change-password').addEventListener('click', () => {
+        if (!changePassword()) showError(document.getElementById('page'), new Error('В режиме dev пароля нет, смена доступна только с Keycloak'));
+    });
+    const resetDialog = document.getElementById('reset-dialog');
+    document.getElementById('reset-password').addEventListener('click', () => resetDialog.showModal());
+    document.getElementById('cancel-reset').addEventListener('click', () => resetDialog.close());
+    document.getElementById('reset-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const reason = new FormData(e.currentTarget).get('reason').trim();
+        if (!reason) return;
         try {
-            await api.post('/auth/password-reset', { login: me.login, reason: 'Запрос пользователя из профиля' });
+            await api.post('/auth/password-reset', { login: me.login, reason });
+            resetDialog.close();
             pending.textContent = 'Заявка на сброс пароля направлена супервайзеру';
-        } catch (e) { showError(document.getElementById('page'), e); }
+        } catch (err) { showError(document.getElementById('page'), err); }
     });
     document.getElementById('name-form').addEventListener('submit', async (e) => {
         e.preventDefault();

@@ -168,14 +168,15 @@ public class RefService implements RefApi {
             "airportId", "airports",
             "aircraftTypeId", "aircraft-types",
             "airlineId", "airlines",
-            "operationId", "operations"
+            "operationId", "operations",
+            "defaultDelayCodeId", "delay-codes"
         );
 
         for (Map.Entry<String, String> reference : references.entrySet()) {
             String field = reference.getKey();
             String dictionary = reference.getValue();
 
-            if (!merged.containsKey(field)) {
+            if (merged.get(field) == null) {
                 continue;
             }
 

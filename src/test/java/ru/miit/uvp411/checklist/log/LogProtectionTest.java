@@ -17,7 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import ru.miit.uvp411.checklist.IntegrationTest;
 
-/** Защита журнала (сценарий 49, ФТ-41) и откат изменения без записи в журнал (сценарий 50, ФТ-2). */
+/** Защита журнала (сценарий 53, ФТ-41) и откат изменения без записи в журнал (сценарий 54, ФТ-2). */
 class LogProtectionTest extends IntegrationTest {
 
     @Autowired
@@ -47,10 +47,10 @@ class LogProtectionTest extends IntegrationTest {
         long t = data.turnaround("RA-73725", "in_service", now.minusMinutes(30), now.plusMinutes(40), now.minusMinutes(25), null, null);
         long op = data.operation(t, "CLEAN", "in_progress", now.minusMinutes(10), now.plusMinutes(5), null, null);
 
-        // как на стенде в сценарии 50: запись в журнал запрещена триггером
+        // как на стенде в сценарии 54: запись в журнал запрещена триггером
         jdbc.sql("""
                 create or replace function public.scenario50_no_log() returns trigger language plpgsql as $$
-                begin raise exception 'Запись в журнал запрещена для сценария 50'; end $$
+                begin raise exception 'Запись в журнал запрещена для сценария 54'; end $$
                 """).update();
         jdbc.sql("create trigger scenario50 before insert on log.action_log for each row execute function public.scenario50_no_log()").update();
         try {

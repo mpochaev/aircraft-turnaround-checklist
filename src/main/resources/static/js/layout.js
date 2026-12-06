@@ -32,11 +32,27 @@ export async function startPage({ active } = {}) {
         <nav class="app-nav">${items.map((n) => `<a href="${n.href}" class="${n.id === active ? 'active' : ''}">${n.text}</a>`).join('')}</nav>
         <div class="app-user">
             <span id="header-counters"></span>
+            <a id="header-requests" href="/users/index.html?tab=requests" hidden></a>
             <span>${escapeHtml(me.shortName)} <span class="muted">${escapeHtml(roles)}</span></span>
             <a href="#" id="logout">Выход</a>
         </div>`;
     header.querySelector('#logout').addEventListener('click', (e) => { e.preventDefault(); logout(); });
+    if (can(me, 'requests.read')) {
+        every(60, () => updateRequestCounter(header));
+    }
     return me;
+}
+
+// Уведомление супервайзеру о новых заявках (изменение ФИО, сброс пароля): число открытых заявок в шапке.
+async function updateRequestCounter(header) {
+    const link = header.querySelector('#header-requests');
+    try {
+        const { total } = await api.get('/change-requests', { status: 'pending', page: 1, size: 1 }, { background: true });
+        link.hidden = !total;
+        link.innerHTML = `Заявки <span class="counter">${Number(total)}</span>`;
+    } catch {
+        link.hidden = true;
+    }
 }
 
 // Ошибка API или любая другая: показываем текст и requestId, по которому её можно найти в логах сервера.

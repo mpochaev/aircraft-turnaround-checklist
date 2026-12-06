@@ -8,6 +8,20 @@ final class RefValidator {
     private static final int NUMBER = -1;
     private static final int BOOLEAN = -2;
     private static final int ID_LIST = -3;
+    /** Поля, которые можно не передавать при создании. */
+    private static final Set<String> OPTIONAL = Set.of("prevNormIds", "defaultDelayCodeId");
+
+    /** 73725, ra73725 и RA 73725 приводятся к виду RA-73725. */
+    static String tailNumber(String text) {
+        String compact = text.toUpperCase(Locale.ROOT).replaceAll("[\\s-]", "");
+        if (compact.matches("[0-9]{5}")) {
+            return "RA-" + compact;
+        }
+        if (compact.matches("RA[0-9]{5}")) {
+            return "RA-" + compact.substring(2);
+        }
+        return text;
+    }
 
     static void dictionary(String name) {
         if (!Set.of("airports", "airlines", "stands", "aircraft-types", "aircraft",
@@ -43,7 +57,7 @@ final class RefValidator {
             int fieldType = rule.getValue();
 
             if (!body.containsKey(field)) {
-                if (isNew && !field.equals("prevNormIds")) {
+                if (isNew && !OPTIONAL.contains(field)) {
                     invalid(field, null, "Обязательное поле");
                 }
 
@@ -52,12 +66,24 @@ final class RefValidator {
 
             Object value = body.get(field);
 
+            if (value == null && OPTIONAL.contains(field) && fieldType == NUMBER) {
+                values.put(field, null);
+                continue;
+            }
+
             if (fieldType > 0) {
                 if (!(value instanceof String)) {
                     invalid(field, value, "Введите текст");
                 }
 
                 String text = ((String) value).strip();
+
+                if (field.equals("tailNumber")) {
+                    text = tailNumber(text);
+                    if (!text.matches("RA-[0-9]{5}")) {
+                        invalid(field, value, "Бортовой номер в формате RA-12345 (5 цифр)");
+                    }
+                }
 
                 if (text.isEmpty() || text.length() > fieldType) {
                     invalid(field, value,
@@ -162,6 +188,7 @@ final class RefValidator {
             case "operations" -> {
                 fields.put("code", 20);
                 fields.put("name", 100);
+                fields.put("defaultDelayCodeId", NUMBER);
             }
             case "operation-norms" -> {
                 fields.put("aircraftTypeId", NUMBER);

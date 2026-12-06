@@ -37,7 +37,7 @@ class RefValidationTest {
                 body.put("name", "B");
             }
             case "aircraft" -> {
-                body.put("tailNumber", "RA-1");
+                body.put("tailNumber", "RA-73001");
                 body.put("aircraftTypeId", 1);
                 body.put("airlineId", 1);
             }
@@ -88,7 +88,6 @@ class RefValidationTest {
         "stands,code,10",
         "aircraft-types,code,10",
         "aircraft-types,name,60",
-        "aircraft,tailNumber,10",
         "operations,code,20",
         "operations,name,100",
         "delay-codes,code,4",
@@ -143,6 +142,37 @@ class RefValidationTest {
             ApiException.class,
             () -> RefValidator.validate("airlines", body, true)
         );
+    }
+
+    // бортовой номер: RA- и 5 цифр, короткую запись приводим к полной
+    @ParameterizedTest
+    @CsvSource({"RA-73725,RA-73725", "73725,RA-73725", "ra73725,RA-73725", "RA 73725,RA-73725"})
+    void tailNumberIsNormalized(String input, String expected) {
+        Map<String, Object> body = record("aircraft");
+        body.put("tailNumber", input);
+        assertEquals(expected, RefValidator.validate("aircraft", body, true).get("tailNumber"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RA-1", "RA-737251", "VP-BXX", "7372", "АА-73725"})
+    void invalidTailNumber(String input) {
+        Map<String, Object> body = record("aircraft");
+        body.put("tailNumber", input);
+        assertThrows(ApiException.class, () -> RefValidator.validate("aircraft", body, true));
+    }
+
+    // код задержки по умолчанию у операции необязателен, null снимает его
+    @Test
+    void operationDefaultDelayCodeIsOptional() {
+        Map<String, Object> body = record("operations");
+        assertFalse(RefValidator.validate("operations", body, true).containsKey("defaultDelayCodeId"));
+        body.put("defaultDelayCodeId", 3);
+        assertEquals(3, RefValidator.validate("operations", body, true).get("defaultDelayCodeId"));
+        Map<String, Object> clear = new HashMap<>();
+        clear.put("defaultDelayCodeId", null);
+        Map<String, Object> values = RefValidator.validate("operations", clear, false);
+        assertTrue(values.containsKey("defaultDelayCodeId"));
+        assertNull(values.get("defaultDelayCodeId"));
     }
 
     // проверяет границы чисел

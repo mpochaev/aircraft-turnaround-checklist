@@ -42,7 +42,17 @@
         </div>
         <div class="cl-head-actions">
             <button type="button" class="btn btn-wide" id="onBlock" data-action="on_block" disabled>Постановка ВС</button>
+            <button type="button" class="btn btn-wide btn-primary" id="ready" data-action="ready" hidden>Подтвердить готовность</button>
         </div>
+    </div>
+    <div class="legend legend-top">
+        <span><i class="st-not_started"></i> не начата</span>
+        <span><i class="st-in_progress"></i> в работе</span>
+        <span><i class="st-done"></i> выполнена в срок</span>
+        <span><i class="st-late"></i> отставание до 10 мин</span>
+        <span><i class="st-late_critical"></i> отставание больше 10 мин</span>
+        <span><i class="st-problem"></i> проблема</span>
+        <span><i class="st-not_required"></i> не требуется</span>
     </div>
     <div class="cl-table-wrap">
     <table class="table">
@@ -59,13 +69,14 @@
     import { startPage, showError, every } from '/js/layout.js';
     import { api } from '/js/api.js';
     import {
-        time, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, minutesBetween, localIso, escapeHtml,
+        time, TURNAROUND_STATUS, OPERATION_STATUS, operationClass, lagMinutes, elapsedMinutes, localIso, escapeHtml,
     } from '/js/format.js';
     import {
         renderActionButtons, runOperationAction, runTurnaroundAction, bindActionClicks, OPERATION_ACTIONS,
     } from '/js/actions.js';
 
-    await startPage({ active: 'my' });
+    const me = await startPage({ active: 'my' });
+    const canManage = me.permissions.includes('turnarounds.manage');
     const id = new URLSearchParams(location.search).get('id');
     const page = document.getElementById('page');
     let turnaround = null;
@@ -89,10 +100,9 @@
 
     function delayCodeLabel(op) {
         if (!op.delayCode) return '';
-        if (typeof op.delayCode === 'object') {
-            return op.delayCode.code || '';
-        }
-        return String(op.delayCode);
+        const code = typeof op.delayCode === 'object' ? op.delayCode.code : op.delayCode;
+        const name = typeof op.delayCode === 'object' ? op.delayCode.name : op.delayCodeName;
+        return `, код ${code}${name ? ` ${name}` : ''}`;
     }
 
     function factText(op) {
@@ -120,7 +130,7 @@
             .map((c) => (byCode[c]?.name || c).toLowerCase());
     }
 
-    function mark(op, byCode, byId) {
+    function mark(op, byCode, byId, now) {
         const label = `<span class="cl-status">${escapeHtml(OPERATION_STATUS[op.status] || op.status)}</span>`;
         const pending = pendingOperations.has(String(op.id));
         if (op.status === 'not_required') return label;
@@ -128,11 +138,11 @@
             const actions = renderActionButtons(op.allowedActions || [], { primary: 'resolve', disabled: pending });
             return `<span class="cl-mark">${label}<span class="cl-comment">Комментарий техника: ${escapeHtml(op.comment || '—')}</span>${actions}</span>`;
         }
+        const lag = lagMinutes(op, now);
+        const lagText = `${lag > 0 ? `, +${lag} мин` : ''}${escapeHtml(delayCodeLabel(op))}`;
         if (op.status === 'done') {
-            const lag = op.delayMin != null ? op.delayMin : minutesBetween(op.plannedEnd, op.actualEnd);
-            const code = delayCodeLabel(op);
             const actions = renderActionButtons(op.allowedActions || [], { disabled: pending });
-            return `<span class="cl-mark">${label}${lag > 0 ? `, +${lag} мин` : ''}${code ? `, код ${escapeHtml(code)}` : ''}${actions}</span>`;
+            return `<span class="cl-mark">${label}${lagText}${actions}</span>`;
         }
 
         const waits = predecessorNames(op, byCode, byId);
@@ -141,7 +151,7 @@
             : '';
 
         if (op.status === 'in_progress') {
-            const passed = op.elapsedMin != null ? op.elapsedMin : minutesBetween(op.actualStart, localIso());
+            const passed = elapsedMinutes(op, now);
             const actions = (op.allowedActions && op.allowedActions.length)
                 ? renderActionButtons(op.allowedActions, { primary: 'finish', disabled: pending })
                 : `<button type="button" class="btn" disabled>Завершить</button>
@@ -149,13 +159,13 @@
             const reaction = op.comment
                 ? `<span class="cl-reaction"><b>Ответ супервайзера:</b> ${escapeHtml(op.comment)}</span>`
                 : '';
-            return `<span class="cl-mark">${label}${reaction}${actions} (${passed} / ${op.durationMin} мин)${waitHtml ? ' ' + waitHtml : ''}</span>`;
+            return `<span class="cl-mark">${label} ${passed} / ${op.durationMin} мин${lagText}${reaction}${actions}${waitHtml ? ' ' + waitHtml : ''}</span>`;
         }
 
         const actions = (op.allowedActions && op.allowedActions.length)
             ? renderActionButtons(op.allowedActions, { primary: 'start', disabled: pending })
             : '<button type="button" class="btn" disabled>Начать</button>';
-        return `<span class="cl-mark">${label}${actions}${waitHtml ? ' ' + waitHtml : ''}</span>`;
+        return `<span class="cl-mark">${label}${lagText}${actions}${waitHtml ? ' ' + waitHtml : ''}</span>`;
     }
 
     function actionAllowed(t, codes) {
@@ -178,6 +188,12 @@
         onBlock.title = canOn ? '' : 'Доступна в статусе «Запланирован»';
         offBlock.title = canOff ? '' : 'Доступна после подтверждения готовности супервайзером';
         document.getElementById('offHint').style.display = canOff ? 'none' : '';
+        // ФТ-38: готовность подтверждает супервайзер, пока обязательные не выполнены кнопка видна, но недоступна
+        const ready = document.getElementById('ready');
+        const canReady = actionAllowed(t, ['ready']);
+        ready.hidden = !(canReady || (canManage && t.status === 'in_service'));
+        ready.disabled = !canReady || turnaroundActionPending;
+        ready.title = canReady ? '' : 'Доступна, когда выполнены все обязательные операции';
     }
 
     function renderRows(t) {
@@ -205,7 +221,7 @@
                 <td>${escapeHtml(op.name)}${op.isMandatory === false ? ' <span class="muted">(необяз.)</span>' : ''}</td>
                 <td class="center nowrap">${op.status === 'not_required' ? '—' : `${time(op.plannedStart)}–${time(op.plannedEnd)}`}</td>
                 <td class="center nowrap">${escapeHtml(factText(op))}</td>
-                <td class="${operationClass(op, now)}">${mark(op, byCode, byId)}</td>`;
+                <td class="${operationClass(op, now)}">${mark(op, byCode, byId, now)}</td>`;
             if (row.innerHTML !== content) {
                 row.innerHTML = content;
             }
@@ -269,6 +285,8 @@
                     delayCodes,
                     onDone: () => load(false),
                 });
+            } catch {
+                load(false);   // ошибка уже показана; статус мог измениться у другого пользователя
             } finally {
                 setOperationPending(opId, false);
             }
@@ -286,6 +304,8 @@
                 errorContainer: page,
                 onDone: () => load(false),
             });
+        } catch {
+            load(false);
         } finally {
             turnaroundActionPending = false;
             if (turnaround) syncTurnaroundButtons(turnaround);
@@ -294,6 +314,8 @@
 
     let first = true;
     every(15, () => { load(!first); first = false; });
+    // цвет и минуты пересчитываются каждые 5 секунд без запроса к серверу
+    setInterval(() => { if (turnaround && !pendingOperations.size) renderRows(turnaround); }, 5000);
 </script>
 </body>
 </html>

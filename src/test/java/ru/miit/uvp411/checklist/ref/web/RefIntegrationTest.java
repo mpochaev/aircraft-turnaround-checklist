@@ -25,6 +25,11 @@ class RefIntegrationTest extends IntegrationTest {
         return "X" + (char) ('A' + n / 26) + (char) ('A' + n % 26);
     }
 
+    /** Бортовой номер в формате RA-12345, уникальный в пределах запуска. */
+    String tail() {
+        return String.format("RA-9%04d", COUNTER.getAndIncrement());
+    }
+
     Map<String, Object> create(String dictionary, Map<String, Object> body) throws Exception {
         String result = mvc.perform(post("/api/v1/ref/" + dictionary)
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
@@ -41,7 +46,7 @@ class RefIntegrationTest extends IntegrationTest {
             case "airlines" -> Map.of("iataCode", value.substring(1), "name", "Merge " + value);
             case "aircraft-types", "operations", "delay-codes" -> Map.of("code", value, "name", "Merge " + value);
             case "stands" -> Map.of("airportId", id(create("airports", fixture("airports"))), "code", value);
-            case "aircraft" -> Map.of("tailNumber", value,
+            case "aircraft" -> Map.of("tailNumber", tail(),
                 "aircraftTypeId", id(create("aircraft-types", fixture("aircraft-types"))),
                 "airlineId", id(create("airlines", fixture("airlines"))));
             case "operation-norms" -> Map.of("aircraftTypeId", id(create("aircraft-types", fixture("aircraft-types"))),
@@ -63,10 +68,11 @@ class RefIntegrationTest extends IntegrationTest {
             case "operation-norms" -> "durationMin";
             default -> "name";
         };
-        Object value = dictionary.equals("operation-norms") ? 15 : "NEW";
+        Object value = dictionary.equals("operation-norms") ? 15 : dictionary.equals("aircraft") ? "12345" : "NEW";
+        Object expected = dictionary.equals("aircraft") ? "RA-12345" : value;
         mvc.perform(patch("/api/v1/ref/" + dictionary + "/" + recordId)
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(field, value))))
-            .andExpect(status().isOk()).andExpect(jsonPath("$." + field).value(value));
+            .andExpect(status().isOk()).andExpect(jsonPath("$." + field).value(expected));
         mvc.perform(patch("/api/v1/ref/" + dictionary + "/" + recordId)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"isActive\":false}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.isActive").value(false));
@@ -280,7 +286,7 @@ class RefIntegrationTest extends IntegrationTest {
         int type = ((Number) body.get("aircraftTypeId")).intValue();
         int operation = ((Number) body.get("operationId")).intValue();
         int airline = jdbc.sql("select id from ref.airline where iata_code='SU'").query(Integer.class).single();
-        int aircraft = id(create("aircraft", Map.of("tailNumber", code(), "aircraftTypeId", type, "airlineId", airline)));
+        int aircraft = id(create("aircraft", Map.of("tailNumber", tail(), "aircraftTypeId", type, "airlineId", airline)));
         var now = java.time.LocalDateTime.now().withNano(0);
         long arrival = data.flight("KGD", "SVO", now.minusHours(2), now);
         long departure = data.flight("SVO", "LED", now.plusHours(1), now.plusHours(2));

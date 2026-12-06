@@ -9,7 +9,7 @@
   "loginWithEmailAllowed": false,
   "resetPasswordAllowed": false,
   "rememberMe": false,
-  "passwordPolicy": "length(8) and digits(1)",
+  "passwordPolicy": "length(8) and digits(1) and passwordHistory(3)",
   "bruteForceProtected": true,
   "permanentLockout": false,
   "failureFactor": 5,

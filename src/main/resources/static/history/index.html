@@ -24,7 +24,7 @@
     <div class="table-wrap">
         <table class="table">
             <thead><tr><th>Дата</th><th>Оборот</th><th>Борт / тип</th><th>Ст.</th><th>Постановка</th><th>Отправление</th>
-                <th>Время, мин</th><th>Отставания</th><th>Проблемы</th><th>Статус</th></tr></thead>
+                <th>Время, мин</th><th>Отставания</th><th>Коды задержки</th><th>Проблемы</th><th>Статус</th></tr></thead>
             <tbody id="rows"></tbody>
         </table>
     </div>
@@ -62,13 +62,18 @@
         });
         const late = m.topLateOperations[0];
         const code = m.topDelayCodes[0];
+        if (!m.turnaroundsClosed) {
+            document.getElementById('tiles').innerHTML =
+                '<div class="tile"><span>Показатели</span><b>Нет закрытых оборотов за период</b><small>показатели считаются по оборотам после отправления ВС</small></div>';
+            return;
+        }
         const tile = (label, value, note = '') => `<div class="tile"><span>${label}</span><b>${escapeHtml(value)}</b>${note ? `<small>${escapeHtml(note)}</small>` : ''}</div>`;
         document.getElementById('tiles').innerHTML =
             tile('Оборотов закрыто', String(m.turnaroundsClosed))
             + tile('Среднее время оборота', m.avgTurnaroundMin !== null ? `${m.avgTurnaroundMin} мин` : '—', 'от постановки до отправления')
             + tile('Операций в срок', m.onTimeShare !== null ? `${Math.round(m.onTimeShare * 100)} %` : '—')
-            + tile('Чаще всего отстаёт', late ? late.name : '—', late ? `${late.lateCount} раз, в среднем +${late.avgDelayMin} мин` : '')
-            + tile('Частый код задержки', code ? code.code : '—', code ? `${code.name}, ${code.count} раз` : '');
+            + tile('Чаще всего отстаёт', late ? late.name : 'Отставаний нет', late ? `${late.lateCount} раз, в среднем +${late.avgDelayMin} мин` : '')
+            + tile('Частый код задержки', code ? code.code : 'Кодов нет', code ? `${code.name}, ${code.count} раз` : '');
     }
 
     // Закрытые и отменённые обороты (ФТ-43, GET /turnarounds)
@@ -86,7 +91,7 @@
             size: SIZE,
         });
         document.getElementById('rows').innerHTML = data.items.map(row).join('')
-            || '<tr><td colspan="10" class="center muted">За период оборотов нет</td></tr>';
+            || '<tr><td colspan="11" class="center muted">За период оборотов нет</td></tr>';
         pager(document.getElementById('pager'), { page: pageNo, size: SIZE, total: data.total, onPage: (p) => run(p, false) });
     }
 
@@ -96,6 +101,10 @@
         const board = `${t.aircraft.tailNumber} ${t.aircraft.typeCode}`;
         const closed = t.status === 'closed';
         const lates = t.operations ? t.operations.filter((o) => o.delayMin > 0).length : '—';
+        const codes = [...new Set((t.operations || []).filter((o) => o.delayCode).map((o) => o.delayCode.code))];
+        const codeTip = (t.operations || []).filter((o) => o.delayCode)
+            .map((o) => `${o.name}: ${o.delayCode.code} ${o.delayCode.name}`).join('
+');
         return `
             <tr class="clickable" data-id="${t.id}">
                 <td class="center">${date(sta).substring(0, 5)}</td>
@@ -106,6 +115,7 @@
                 <td class="center">${time(t.offBlockAt) || '—'}</td>
                 <td class="num">${closed && t.onBlockAt ? minutesBetween(t.onBlockAt, t.offBlockAt) : '—'}</td>
                 <td class="num">${closed ? lates : '—'}</td>
+                <td class="center" title="${escapeHtml(codeTip)}">${codes.length ? escapeHtml(codes.join(', ')) : '—'}</td>
                 <td class="num">${closed ? (t.problems ?? 0) : '—'}</td>
                 <td class="center"><span class="badge">${TURNAROUND_STATUS[t.status]}</span></td>
             </tr>`;

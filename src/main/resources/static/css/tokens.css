@@ -31,8 +31,8 @@
     --st-not-started: #eceef1;
     --st-in-progress: #fdf1a3;
     --st-done: #d5f5de;
-    --st-late: #fde1e1;          /* отставание до 10 минут */
-    --st-late-critical: #f9a9a9; /* отставание больше 10 минут */
+    --st-late: #f9c4c4;          /* отставание до 10 минут */
+    --st-late-critical: #ee7f7f; /* отставание больше 10 минут */
     --st-problem: #ddd5fb;
     --st-not-required: #ffffff;
 

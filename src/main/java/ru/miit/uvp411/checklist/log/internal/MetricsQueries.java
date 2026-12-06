@@ -12,7 +12,7 @@ import org.springframework.stereotype.Repository;
 /**
  * Показатели по закрытым оборотам для GET /metrics (спецификация API, раздел 8.2, ФТ-44).
  * Обороты берутся из представлений ops.v_turnaround_result и ops.v_operation_result, период считается
- * по времени отправления ВС. Как проверить вручную (сценарий 51), написано в docs/metrics.md.
+ * по времени отправления ВС. Как проверить вручную (сценарий 55), написано в docs/metrics.md.
  */
 @Repository
 public class MetricsQueries {

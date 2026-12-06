@@ -21,7 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import ru.miit.uvp411.checklist.IntegrationTest;
 
-/** GET /log: сценарии ПМИ 47 и 48, проверка 26 приложения 2, ограничения таблицы 8.2. */
+/** GET /log: сценарии ПМИ 51 и 52, проверка 26 приложения 2, ограничения таблицы 8.2. */
 class LogApiTest extends IntegrationTest {
 
     @Autowired

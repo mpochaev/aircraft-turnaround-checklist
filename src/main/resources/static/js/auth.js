@@ -16,6 +16,10 @@ export async function initAuth() {
             realm: config.keycloak.realm,
             clientId: config.keycloak.clientId,
         });
+        // после смены пароля Keycloak возвращает результат: success, cancelled или error
+        keycloak.onActionUpdate = (status, action) => {
+            if (action === 'UPDATE_PASSWORD') sessionStorage.setItem('passwordChange', status);
+        };
         await keycloak.init({ onLoad: 'login-required', pkceMethod: 'S256', checkLoginIframe: false });
     }
     return config;
@@ -42,10 +46,14 @@ export function logout() {
     }
 }
 
-export function accountManagement() {
+// Смена пароля на нашей странице Keycloak (login-update-password.ftl), после неё пользователь
+// возвращается в профиль. Стандартная консоль Keycloak не используется.
+export function changePassword() {
     if (keycloak) {
-        keycloak.accountManagement();
+        keycloak.login({ action: 'UPDATE_PASSWORD', redirectUri: `${location.origin}/profile.html` });
+        return true;
     }
+    return false;
 }
 
 export function login() {

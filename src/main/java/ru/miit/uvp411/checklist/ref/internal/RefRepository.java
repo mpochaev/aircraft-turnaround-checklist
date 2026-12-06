@@ -40,7 +40,9 @@ class RefRepository {
                 join ref.aircraft_type t on t.id = ac.aircraft_type_id
                 join ref.airline l on l.id = ac.airline_id""");
         put("operations", "ref.operation", """
-                select id, code, name, is_active as "isActive" from ref.operation""");
+                select o.id, o.code, o.name, o.default_delay_code_id as "defaultDelayCodeId",
+                       dc.code || ' ' || dc.name as "defaultDelayCode", o.is_active as "isActive"
+                from ref.operation o left join ref.delay_code dc on dc.id = o.default_delay_code_id""");
         put("operation-norms", "ref.operation_norm", """
                 select n.id, n.aircraft_type_id as "aircraftTypeId", n.operation_id as "operationId",
                        t.code as "aircraftType", o.code as "operationCode", o.name as "operationName",
@@ -190,6 +192,7 @@ class RefRepository {
             case "durationMin": return "duration_min";
             case "isMandatory": return "is_mandatory";
             case "isActive": return "is_active";
+            case "defaultDelayCodeId": return "default_delay_code_id";
             case "code":
             case "name":
             case "city":
@@ -287,13 +290,14 @@ class RefRepository {
             .orElse(false);
     }
 
-    // Имена столбцов берутся только из этого списка, значения — из параметров SQL.
+    // Имена столбцов берутся только из этого списка, значения из параметров SQL.
     static java.util.Set<String> sortFields(String dictionary) {
         String fields = switch (dictionary) {
             case "airports" -> "iataCode name city";
             case "airlines" -> "iataCode name";
             case "stands" -> "airportId airport code";
-            case "aircraft-types", "operations", "delay-codes" -> "code name";
+            case "aircraft-types", "delay-codes" -> "code name";
+            case "operations" -> "code name defaultDelayCode";
             case "aircraft" -> "tailNumber aircraftTypeId aircraftType airlineId airline";
             case "operation-norms" -> "aircraftTypeId aircraftType operationId operationName operationCode seqNo durationMin isMandatory";
             default -> "";

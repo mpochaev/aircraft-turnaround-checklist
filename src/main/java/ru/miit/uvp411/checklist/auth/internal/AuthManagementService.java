@@ -115,6 +115,7 @@ public class AuthManagementService {
             rep.put("attributes", attrs);
             keycloak.updateUser(keycloakId, rep);
         }
+        List<String> oldRoleCodes = currentRoleCodes(keycloakId);
         if (newRoles != null) replaceRoles(keycloakId, newRoles);
         String tempPassword = null;
         if (Boolean.TRUE.equals(patch.resetPassword())) {
@@ -133,7 +134,7 @@ public class AuthManagementService {
         oldValue.put("lastName", current.path("lastName").asText());
         oldValue.put("firstName", current.path("firstName").asText());
         oldValue.put("middleName", current.path("attributes").path("middleName").path(0).asText(null));
-        oldValue.put("roleCodes", currentRoleCodes(keycloakId));
+        oldValue.put("roleCodes", oldRoleCodes);
         oldValue.put("isActive", current.path("enabled").asBoolean(true));
         Map<String, Object> newValue = new LinkedHashMap<>();
         if (patch.lastName() != null) newValue.put("lastName", patch.lastName().trim());
